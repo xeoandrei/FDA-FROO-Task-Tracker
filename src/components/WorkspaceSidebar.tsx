@@ -5,6 +5,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  Car,
 } from 'lucide-react';
 import { WorkspaceModuleType, FisConnectionMode } from '../types/doctrack';
 
@@ -15,6 +16,7 @@ interface WorkspaceSidebarProps {
   tasksToReceiveCount: number;
   fisConnectionMode?: FisConnectionMode;
   isSuperAdmin?: boolean;
+  canAccessRegionalConfig?: boolean;
 }
 
 const SIDEBAR_COLLAPSED_KEY = 'froo_workspace_sidebar_collapsed_v1';
@@ -25,6 +27,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
   totalTasksCount,
   tasksToReceiveCount,
   isSuperAdmin = false,
+  canAccessRegionalConfig = false,
 }) => {
   const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
     try {
@@ -148,7 +151,42 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           )}
         </button>
 
-        {/* 3. System Configuration (Superadmin & ODDG-FROO Admin) */}
+        {/* 3. Regional Configuration (FROO Admin, Cluster Directors & Regional Supervisors) */}
+        {canAccessRegionalConfig && (
+          <button
+            type="button"
+            onClick={() => onSelectModule('REGIONAL_CONFIG')}
+            title="Regional Configuration (Drivers & Vehicles)"
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left text-xs font-semibold transition cursor-pointer border ${
+              activeModule === 'REGIONAL_CONFIG'
+                ? 'bg-emerald-50/90 text-[#056839] border-emerald-200 shadow-2xs'
+                : 'bg-white text-slate-700 border-transparent hover:bg-slate-50 hover:text-slate-900'
+            } ${isCollapsed ? 'justify-center px-0' : ''}`}
+          >
+            <div
+              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                activeModule === 'REGIONAL_CONFIG'
+                  ? 'bg-[#056839] text-white'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              <Car className="w-4 h-4" />
+            </div>
+
+            {!isCollapsed && (
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="truncate font-bold">Regional Configuration</span>
+                </div>
+                <div className="text-[11px] text-slate-500 font-normal truncate mt-0.5">
+                  Drivers &amp; Vehicles
+                </div>
+              </div>
+            )}
+          </button>
+        )}
+
+        {/* 4. System Configuration (Superadmin & ODDG-FROO Admin) */}
         {isSuperAdmin && (
           <button
             type="button"

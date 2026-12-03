@@ -70,7 +70,8 @@ export type SystemActionType =
   | 'DISPATCH_DELETED'
   | 'DOCTRACK_BULK_UPLOAD'
   | 'DOCTRACK_DTN_SEARCH'
-  | 'SYSTEM_CONFIG_UPDATED';
+  | 'SYSTEM_CONFIG_UPDATED'
+  | 'REGIONAL_CONFIG_UPDATED';
 
 export interface SystemLog {
   id: string;

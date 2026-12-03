@@ -41,8 +41,10 @@ import { SessionTimeoutModal } from './components/SessionTimeoutModal';
 import { WorkspaceSidebar } from './components/WorkspaceSidebar';
 import { FisDoctrackModule } from './components/FisDoctrackModule';
 import { SystemConfigModule } from './components/SystemConfigModule';
+import { RegionalConfigModule } from './components/RegionalConfigModule';
 import { WorkspaceModuleType, FisConnectionMode } from './types/doctrack';
 import { useSystemConfig, saveStoredSystemConfig } from './utils/systemConfigStorage';
+import { saveStoredRegionalConfig } from './utils/regionalConfigStorage';
 import {
   isUserAssignedToTask,
   isUserCreatedTask,
@@ -150,14 +152,19 @@ export default function App() {
         if (health && health.status === 'ok') {
           if (isMounted) setDbStatus('online');
 
-          const [usersRes, tasksRes, configRes] = await Promise.allSettled([
+          const [usersRes, tasksRes, configRes, regionalConfigRes] = await Promise.allSettled([
             api.getUsers(),
             api.getTasks(),
             api.getSystemConfig(),
+            api.getRegionalConfig(),
           ]);
 
           if (isMounted && configRes.status === 'fulfilled' && configRes.value) {
             saveStoredSystemConfig(configRes.value);
+          }
+
+          if (isMounted && regionalConfigRes.status === 'fulfilled' && regionalConfigRes.value) {
+            saveStoredRegionalConfig(regionalConfigRes.value);
           }
 
           if (isMounted && usersRes.status === 'fulfilled' && Array.isArray(usersRes.value)) {
@@ -345,7 +352,13 @@ export default function App() {
     setSelectedRegion(defaultRegionFilter);
   }, [defaultRegionFilter]);
 
-  // Ensure non-admin users never stay on the SYSTEM_CONFIG workspace module
+  const canAccessRegionalConfig =
+    currentUser?.role === 'SUPERADMIN' ||
+    currentUser?.role === 'ADMIN' ||
+    currentUser?.role === 'CLUSTER_DIRECTOR' ||
+    currentUser?.role === 'REGIONAL_SUPERVISOR';
+
+  // Ensure unauthorized users never stay on SYSTEM_CONFIG or REGIONAL_CONFIG workspace modules
   useEffect(() => {
     if (
       activeWorkspaceModule === 'SYSTEM_CONFIG' &&
@@ -353,8 +366,10 @@ export default function App() {
       currentUser?.role !== 'ADMIN'
     ) {
       setActiveWorkspaceModule('TASKS');
+    } else if (activeWorkspaceModule === 'REGIONAL_CONFIG' && !canAccessRegionalConfig) {
+      setActiveWorkspaceModule('TASKS');
     }
-  }, [activeWorkspaceModule, currentUser?.role]);
+  }, [activeWorkspaceModule, currentUser?.role, canAccessRegionalConfig]);
 
   // Login handler
   const handleLoginSuccess = async (user: UserAccount) => {
@@ -363,11 +378,18 @@ export default function App() {
     setSessionLogoutReason(null);
     setCurrentUserState(user);
     setActiveView('MY_TASKS');
+    const userCanRegionalConfig =
+      user.role === 'SUPERADMIN' ||
+      user.role === 'ADMIN' ||
+      user.role === 'CLUSTER_DIRECTOR' ||
+      user.role === 'REGIONAL_SUPERVISOR';
     if (
       user.role !== 'SUPERADMIN' &&
       user.role !== 'ADMIN' &&
       activeWorkspaceModule === 'SYSTEM_CONFIG'
     ) {
+      setActiveWorkspaceModule('TASKS');
+    } else if (!userCanRegionalConfig && activeWorkspaceModule === 'REGIONAL_CONFIG') {
       setActiveWorkspaceModule('TASKS');
     }
     showToast(`Welcome back, ${user.firstName} ${user.lastName}! Access granted.`);
@@ -803,6 +825,7 @@ export default function App() {
           tasksToReceiveCount={tasksToReceive.length}
           fisConnectionMode={fisConnectionMode}
           isSuperAdmin={currentUser.role === 'SUPERADMIN' || currentUser.role === 'ADMIN'}
+          canAccessRegionalConfig={canAccessRegionalConfig}
         />
 
         {/* Main Body */}
@@ -811,6 +834,12 @@ export default function App() {
           (currentUser.role === 'SUPERADMIN' || currentUser.role === 'ADMIN') ? (
             <SystemConfigModule
               currentUser={currentUser}
+              onShowToast={showToast}
+            />
+          ) : activeWorkspaceModule === 'REGIONAL_CONFIG' && canAccessRegionalConfig ? (
+            <RegionalConfigModule
+              currentUser={currentUser}
+              allowedRegions={allowedRegions}
               onShowToast={showToast}
             />
           ) : activeWorkspaceModule === 'FIS_DOCTRACK' ? (

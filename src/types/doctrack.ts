@@ -138,5 +138,5 @@ export interface DoctrackUploadHistoryDetailResponse {
   records: DoctrackUploadHistoryRecordItem[];
 }
 
-export type WorkspaceModuleType = 'TASKS' | 'FIS_DOCTRACK' | 'SYSTEM_CONFIG';
+export type WorkspaceModuleType = 'TASKS' | 'FIS_DOCTRACK' | 'REGIONAL_CONFIG' | 'SYSTEM_CONFIG';
 export type DoctrackSubTabType = 'BULK_UPLOAD' | 'DTN_SEARCH' | 'HISTORY';

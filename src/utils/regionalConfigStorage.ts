@@ -1,0 +1,279 @@
+import { useState, useEffect } from 'react';
+
+export interface RegionalDriverItem {
+  id: string;
+  name: string;
+  region: string;
+  designation?: string;
+  status: 'Active' | 'Inactive';
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface RegionalVehicleItem {
+  id: string;
+  model: string;
+  plateNumber: string;
+  region: string;
+  status: 'Active' | 'Under Maintenance';
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface RegionalConfigData {
+  drivers: RegionalDriverItem[];
+  vehicles: RegionalVehicleItem[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+const REGIONAL_CONFIG_STORAGE_KEY = 'froo_regional_config_v1';
+
+export const DEFAULT_REGIONAL_DRIVERS: RegionalDriverItem[] = [
+  {
+    id: 'drv-default-1',
+    name: 'HANNIBAL C. ECOBEN',
+    region: 'Region NCR',
+    designation: 'Administrative Aide / Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-2',
+    name: 'ROBERTO M. DELA CRUZ',
+    region: 'Region 1',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-3',
+    name: 'ERNESTO L. BAUTISTA',
+    region: 'Region 2',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-4',
+    name: 'ARMANDO P. SANTOS',
+    region: 'Region 3',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-5',
+    name: 'DANILO G. GARCIA',
+    region: 'Region CAR',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-6',
+    name: 'RICARDO T. MENDOZA',
+    region: 'Region 4A',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-7',
+    name: 'FERDINAND R. REYES',
+    region: 'Region 7',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-8',
+    name: 'EDGARDO V. RAMOS',
+    region: 'Region 11',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-9',
+    name: 'NELSON A. AQUINO',
+    region: 'ODDG-FROO',
+    designation: 'Executive Driver',
+    status: 'Active',
+  },
+];
+
+export const DEFAULT_REGIONAL_VEHICLES: RegionalVehicleItem[] = [
+  {
+    id: 'veh-default-1',
+    model: 'AVANZA',
+    plateNumber: 'SAB 9141',
+    region: 'Region NCR',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-2',
+    model: 'TOYOTA INNOVA',
+    plateNumber: 'SAA 4821',
+    region: 'Region 1',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-3',
+    model: 'TOYOTA HILUX',
+    plateNumber: 'SAB 2310',
+    region: 'Region 2',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-4',
+    model: 'MITSUBISHI L300',
+    plateNumber: 'SAC 1190',
+    region: 'Region 3',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-5',
+    model: 'ISUZU D-MAX',
+    plateNumber: 'SAD 7742',
+    region: 'Region CAR',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-6',
+    model: 'TOYOTA HIACE',
+    plateNumber: 'SAE 5501',
+    region: 'Region 4A',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-7',
+    model: 'TOYOTA AVANZA',
+    plateNumber: 'SAF 3088',
+    region: 'Region 7',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-8',
+    model: 'NISSAN URVAN',
+    plateNumber: 'SAG 6412',
+    region: 'Region 11',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-9',
+    model: 'TOYOTA INNOVA',
+    plateNumber: 'SBA 1004',
+    region: 'ODDG-FROO',
+    status: 'Active',
+  },
+];
+
+/**
+ * Formats a registered vehicle item into the official Dispatch Slip string:
+ * e.g. model="AVANZA", plateNumber="SAB 9141" -> "AVANZA SAB 9141"
+ */
+export function formatVehicleDispatchLabel(vehicle: Pick<RegionalVehicleItem, 'model' | 'plateNumber'>): string {
+  const model = (vehicle.model || '').trim().toUpperCase();
+  const plate = (vehicle.plateNumber || '').trim().toUpperCase();
+  if (model && plate) return `${model} ${plate}`;
+  return model || plate || 'N/A (COMMUTE)';
+}
+
+export function getDefaultRegionalConfig(): RegionalConfigData {
+  return {
+    drivers: DEFAULT_REGIONAL_DRIVERS.map((d) => ({ ...d })),
+    vehicles: DEFAULT_REGIONAL_VEHICLES.map((v) => ({ ...v })),
+  };
+}
+
+export function normalizeRegionalConfig(
+  raw: Partial<RegionalConfigData> | null | undefined
+): RegionalConfigData {
+  const defaults = getDefaultRegionalConfig();
+  if (!raw || typeof raw !== 'object') {
+    return defaults;
+  }
+
+  const drivers: RegionalDriverItem[] = Array.isArray(raw.drivers)
+    ? raw.drivers
+        .map((d: any, idx: number) => ({
+          id: String(d?.id || `drv-${idx}-${Date.now()}`),
+          name: String(d?.name || '')
+            .trim()
+            .toUpperCase(),
+          region: String(d?.region || 'Region NCR').trim(),
+          designation: d?.designation ? String(d.designation).trim() : 'Driver',
+          status: (d?.status === 'Inactive' ? 'Inactive' : 'Active') as 'Active' | 'Inactive',
+          updatedAt: d?.updatedAt,
+          updatedBy: d?.updatedBy,
+        }))
+        .filter((d) => Boolean(d.name) && Boolean(d.region))
+    : defaults.drivers;
+
+  const vehicles: RegionalVehicleItem[] = Array.isArray(raw.vehicles)
+    ? raw.vehicles
+        .map((v: any, idx: number) => ({
+          id: String(v?.id || `veh-${idx}-${Date.now()}`),
+          model: String(v?.model || '')
+            .trim()
+            .toUpperCase(),
+          plateNumber: String(v?.plateNumber || '')
+            .trim()
+            .toUpperCase(),
+          region: String(v?.region || 'Region NCR').trim(),
+          status: (
+            v?.status === 'Under Maintenance' ? 'Under Maintenance' : 'Active'
+          ) as 'Active' | 'Under Maintenance',
+          updatedAt: v?.updatedAt,
+          updatedBy: v?.updatedBy,
+        }))
+        .filter((v) => Boolean(v.model) && Boolean(v.plateNumber) && Boolean(v.region))
+    : defaults.vehicles;
+
+  return {
+    drivers,
+    vehicles,
+    updatedAt: raw.updatedAt,
+    updatedBy: raw.updatedBy,
+  };
+}
+
+export function getStoredRegionalConfig(): RegionalConfigData {
+  try {
+    const raw = localStorage.getItem(REGIONAL_CONFIG_STORAGE_KEY);
+    if (!raw) return getDefaultRegionalConfig();
+    const parsed = JSON.parse(raw);
+    return normalizeRegionalConfig(parsed);
+  } catch {
+    return getDefaultRegionalConfig();
+  }
+}
+
+export function saveStoredRegionalConfig(config: RegionalConfigData): RegionalConfigData {
+  const normalized = normalizeRegionalConfig(config);
+  try {
+    localStorage.setItem(REGIONAL_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
+    window.dispatchEvent(new CustomEvent('froo-regional-config-updated', { detail: normalized }));
+  } catch (err) {
+    console.warn('Could not save regional config to localStorage:', err);
+  }
+  return normalized;
+}
+
+export function useRegionalConfig(): [
+  RegionalConfigData,
+  React.Dispatch<React.SetStateAction<RegionalConfigData>>
+] {
+  const [config, setConfig] = useState<RegionalConfigData>(() => getStoredRegionalConfig());
+
+  useEffect(() => {
+    const handleUpdate = (e: Event) => {
+      const custom = e as CustomEvent<RegionalConfigData>;
+      if (custom.detail) {
+        setConfig(normalizeRegionalConfig(custom.detail));
+      } else {
+        setConfig(getStoredRegionalConfig());
+      }
+    };
+
+    window.addEventListener('froo-regional-config-updated', handleUpdate);
+    return () => {
+      window.removeEventListener('froo-regional-config-updated', handleUpdate);
+    };
+  }, []);
+
+  return [config, setConfig];
+}

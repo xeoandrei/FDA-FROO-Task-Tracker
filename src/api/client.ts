@@ -274,6 +274,18 @@ export const api = {
     });
   },
 
+  // Dynamic Regional Configuration (Drivers & Vehicles CRUD for Admin, Cluster Director, Regional Supervisor)
+  async getRegionalConfig(): Promise<any> {
+    return request('/api/references/regional-config');
+  },
+
+  async updateRegionalConfig(config: any): Promise<any> {
+    return request('/api/references/regional-config', {
+      method: 'PUT',
+      body: JSON.stringify(config),
+    });
+  },
+
   // Tasks
   async getTasks(): Promise<Task[]> {
     return request('/api/tasks');

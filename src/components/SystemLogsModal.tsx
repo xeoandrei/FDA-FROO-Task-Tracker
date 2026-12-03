@@ -122,6 +122,7 @@ export const SystemLogsModal: React.FC<SystemLogsModalProps> = ({
       case 'USER_APPROVED':
       case 'USER_UPDATED':
       case 'SYSTEM_CONFIG_UPDATED':
+      case 'REGIONAL_CONFIG_UPDATED':
         return 'bg-purple-50 text-purple-700 border-purple-200';
       case 'SESSION_TIMEOUT':
       case 'SESSION_REPLACED':
@@ -251,6 +252,7 @@ export const SystemLogsModal: React.FC<SystemLogsModalProps> = ({
               <option value="USER_APPROVED">User Approved</option>
               <option value="USER_UPDATED">User / Password Updated</option>
               <option value="USER_STATUS_CHANGED">User Status Changed</option>
+              <option value="REGIONAL_CONFIG_UPDATED">Regional Configuration Updated</option>
               <option value="SYSTEM_CONFIG_UPDATED">System Configuration Updated</option>
             </select>
 

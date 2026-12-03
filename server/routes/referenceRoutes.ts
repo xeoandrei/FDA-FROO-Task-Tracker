@@ -249,4 +249,269 @@ router.get('/roles', async (_req, res) => {
   }
 });
 
+// ==================== REGIONAL CONFIGURATION (DRIVERS & FLEET VEHICLES) ====================
+const DEFAULT_SERVER_DRIVERS = [
+  {
+    id: 'drv-default-1',
+    name: 'HANNIBAL C. ECOBEN',
+    region: 'Region NCR',
+    designation: 'Administrative Aide / Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-2',
+    name: 'ROBERTO M. DELA CRUZ',
+    region: 'Region 1',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-3',
+    name: 'ERNESTO L. BAUTISTA',
+    region: 'Region 2',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-4',
+    name: 'ARMANDO P. SANTOS',
+    region: 'Region 3',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-5',
+    name: 'DANILO G. GARCIA',
+    region: 'Region CAR',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-6',
+    name: 'RICARDO T. MENDOZA',
+    region: 'Region 4A',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-7',
+    name: 'FERDINAND R. REYES',
+    region: 'Region 7',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-8',
+    name: 'EDGARDO V. RAMOS',
+    region: 'Region 11',
+    designation: 'Driver II',
+    status: 'Active',
+  },
+  {
+    id: 'drv-default-9',
+    name: 'NELSON A. AQUINO',
+    region: 'ODDG-FROO',
+    designation: 'Executive Driver',
+    status: 'Active',
+  },
+];
+
+const DEFAULT_SERVER_VEHICLES = [
+  {
+    id: 'veh-default-1',
+    model: 'AVANZA',
+    plateNumber: 'SAB 9141',
+    region: 'Region NCR',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-2',
+    model: 'TOYOTA INNOVA',
+    plateNumber: 'SAA 4821',
+    region: 'Region 1',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-3',
+    model: 'TOYOTA HILUX',
+    plateNumber: 'SAB 2310',
+    region: 'Region 2',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-4',
+    model: 'MITSUBISHI L300',
+    plateNumber: 'SAC 1190',
+    region: 'Region 3',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-5',
+    model: 'ISUZU D-MAX',
+    plateNumber: 'SAD 7742',
+    region: 'Region CAR',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-6',
+    model: 'TOYOTA HIACE',
+    plateNumber: 'SAE 5501',
+    region: 'Region 4A',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-7',
+    model: 'TOYOTA AVANZA',
+    plateNumber: 'SAF 3088',
+    region: 'Region 7',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-8',
+    model: 'NISSAN URVAN',
+    plateNumber: 'SAG 6412',
+    region: 'Region 11',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-9',
+    model: 'TOYOTA INNOVA',
+    plateNumber: 'SBA 1004',
+    region: 'ODDG-FROO',
+    status: 'Active',
+  },
+];
+
+let memoryRegionalConfig: any = {
+  drivers: [...DEFAULT_SERVER_DRIVERS],
+  vehicles: [...DEFAULT_SERVER_VEHICLES],
+  updatedAt: new Date().toISOString(),
+  updatedBy: 'System Default',
+};
+
+export async function getLiveRegionalConfig(): Promise<any> {
+  try {
+    if (getIsDatabaseAlive()) {
+      await ensureSystemConfigTable();
+      const [rows]: [any[], any] = await pool.query(
+        'SELECT config_json, updated_by, updated_at FROM system_configurations WHERE config_key = ? LIMIT 1',
+        ['REGIONAL_CONFIG']
+      );
+
+      if (rows.length > 0 && rows[0].config_json) {
+        const parsed = JSON.parse(rows[0].config_json);
+        memoryRegionalConfig = {
+          drivers: Array.isArray(parsed.drivers) ? parsed.drivers : memoryRegionalConfig.drivers,
+          vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : memoryRegionalConfig.vehicles,
+          updatedBy: rows[0].updated_by || parsed.updatedBy || 'Regional Administrator',
+          updatedAt: rows[0].updated_at || parsed.updatedAt || new Date().toISOString(),
+        };
+        return memoryRegionalConfig;
+      }
+    }
+  } catch (err) {
+    console.warn('getLiveRegionalConfig fallback notice:', err);
+  }
+  return memoryRegionalConfig;
+}
+
+// GET /api/references/regional-config - returns drivers and vehicles roster for dispatch creation
+router.get('/regional-config', async (_req, res) => {
+  const cfg = await getLiveRegionalConfig();
+  res.json(cfg);
+});
+
+// PUT /api/references/regional-config - updates drivers and vehicles roster (SUPERADMIN, ADMIN, CLUSTER_DIRECTOR, REGIONAL_SUPERVISOR)
+router.put(
+  '/regional-config',
+  authenticateToken,
+  requireRoles('SUPERADMIN', 'ADMIN', 'CLUSTER_DIRECTOR', 'REGIONAL_SUPERVISOR'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const { drivers, vehicles } = req.body || {};
+      const actorName = req.user
+        ? `${req.user.firstName} ${req.user.lastName} (${req.user.office || req.user.role})`
+        : 'Authorized Supervisor';
+
+      const currentCfg = await getLiveRegionalConfig();
+
+      const nextDrivers = Array.isArray(drivers)
+        ? drivers
+            .map((d: any, idx: number) => ({
+              id: String(d?.id || `drv-${idx}-${Date.now()}`),
+              name: String(d?.name || '')
+                .trim()
+                .toUpperCase(),
+              region: String(d?.region || req.user?.office || 'Region NCR').trim(),
+              designation: d?.designation ? String(d.designation).trim() : 'Driver',
+              status: d?.status === 'Inactive' ? 'Inactive' : 'Active',
+              updatedAt: d?.updatedAt || new Date().toISOString(),
+              updatedBy: d?.updatedBy || actorName,
+            }))
+            .filter((d: any) => Boolean(d.name) && Boolean(d.region))
+        : currentCfg.drivers;
+
+      const nextVehicles = Array.isArray(vehicles)
+        ? vehicles
+            .map((v: any, idx: number) => ({
+              id: String(v?.id || `veh-${idx}-${Date.now()}`),
+              model: String(v?.model || '')
+                .trim()
+                .toUpperCase(),
+              plateNumber: String(v?.plateNumber || '')
+                .trim()
+                .toUpperCase(),
+              region: String(v?.region || req.user?.office || 'Region NCR').trim(),
+              status: v?.status === 'Under Maintenance' ? 'Under Maintenance' : 'Active',
+              updatedAt: v?.updatedAt || new Date().toISOString(),
+              updatedBy: v?.updatedBy || actorName,
+            }))
+            .filter((v: any) => Boolean(v.model) && Boolean(v.plateNumber) && Boolean(v.region))
+        : currentCfg.vehicles;
+
+      const nextConfig = {
+        drivers: nextDrivers,
+        vehicles: nextVehicles,
+        updatedAt: new Date().toISOString(),
+        updatedBy: actorName,
+      };
+
+      memoryRegionalConfig = nextConfig;
+
+      if (getIsDatabaseAlive()) {
+        await ensureSystemConfigTable();
+        await pool.query(
+          `INSERT INTO system_configurations (config_key, config_json, updated_by)
+           VALUES ('REGIONAL_CONFIG', ?, ?)
+           ON DUPLICATE KEY UPDATE config_json = VALUES(config_json), updated_by = VALUES(updated_by)`,
+          [JSON.stringify(nextConfig), actorName]
+        );
+
+        if (req.user) {
+          await pool
+            .query(
+              `INSERT INTO system_audit_logs (event_type, user_id, user_email, user_role, description, target_entity_id, target_entity_name)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              [
+                'REGIONAL_CONFIG_UPDATED',
+                req.user.id,
+                req.user.email,
+                req.user.role,
+                `${actorName} updated Regional Configuration (${nextConfig.drivers.length} drivers, ${nextConfig.vehicles.length} vehicles).`,
+                'REGIONAL_CONFIG',
+                'Regional Configuration',
+              ]
+            )
+            .catch(() => {});
+        }
+      }
+
+      res.json(nextConfig);
+    } catch (error: any) {
+      console.error('Update regional config error:', error);
+      res.status(500).json({ error: error?.message || 'Failed to save regional configuration' });
+    }
+  }
+);
+
 export default router;

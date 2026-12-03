@@ -14,6 +14,7 @@ import {
   Database,
   ClipboardList,
   Settings,
+  Car,
 } from 'lucide-react';
 import { UserAccount } from '../types/auth';
 import { WorkspaceModuleType } from '../types/doctrack';
@@ -60,6 +61,10 @@ export const Header: React.FC<HeaderProps> = ({
 
   const isAdminOrSuper = currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN';
   const isClusterDirector = currentUser?.role === 'CLUSTER_DIRECTOR';
+  const canAccessRegionalConfig =
+    isAdminOrSuper ||
+    isClusterDirector ||
+    currentUser?.role === 'REGIONAL_SUPERVISOR';
   const pendingUsersCount = allStaffUsers.filter((u) => u.status === 'pending').length;
 
   useEffect(() => {
@@ -569,6 +574,32 @@ export const Header: React.FC<HeaderProps> = ({
                       }`}
                     />
                   </button>
+
+                  {canAccessRegionalConfig && (
+                    <button
+                      type="button"
+                      onClick={() => runMobileMenuAction(() => onSelectWorkspaceModule('REGIONAL_CONFIG'))}
+                      className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between text-xs font-semibold transition cursor-pointer ${
+                        activeWorkspaceModule === 'REGIONAL_CONFIG'
+                          ? 'bg-[#056839] text-white border-[#056839] shadow-2xs'
+                          : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Car
+                          className={`w-4 h-4 ${
+                            activeWorkspaceModule === 'REGIONAL_CONFIG' ? 'text-emerald-200' : 'text-[#056839]'
+                          }`}
+                        />
+                        <span>Regional Configuration</span>
+                      </span>
+                      <ChevronRight
+                        className={`w-4 h-4 ${
+                          activeWorkspaceModule === 'REGIONAL_CONFIG' ? 'text-emerald-200' : 'text-slate-400'
+                        }`}
+                      />
+                    </button>
+                  )}
 
                   {isAdminOrSuper && (
                     <button

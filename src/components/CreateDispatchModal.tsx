@@ -13,6 +13,8 @@ import { Task, DispatchSlip, DispatchStatus } from '../types/task';
 import { UserAccount } from '../types/auth';
 import { generateDispatchControlNumber } from '../utils/dispatchNumber';
 import { getStoredTasks } from '../utils/storage';
+import { useRegionalConfig, formatVehicleDispatchLabel } from '../utils/regionalConfigStorage';
+import { doesRegionMatch } from '../utils/taskAuthorization';
 
 interface CreateDispatchModalProps {
   isOpen: boolean;
@@ -261,11 +263,45 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
   const [othersPurpose, setOthersPurpose] = useState(
     hasInitialOthers ? existingSlip!.othersPurpose : 'N/A'
   );
+  const [regionalConfig] = useRegionalConfig();
+
+  // Filter active drivers registered for this task's region
+  const regionDrivers = useMemo(() => {
+    return regionalConfig.drivers.filter(
+      (d) =>
+        d.status === 'Active' &&
+        (doesRegionMatch(task.region, d.region) ||
+          (currentUser?.office ? doesRegionMatch(currentUser.office, d.region) : false))
+    );
+  }, [regionalConfig.drivers, task.region, currentUser?.office]);
+
+  // Filter active vehicles registered for this task's region
+  const regionVehicles = useMemo(() => {
+    return regionalConfig.vehicles.filter(
+      (v) =>
+        v.status === 'Active' &&
+        (doesRegionMatch(task.region, v.region) ||
+          (currentUser?.office ? doesRegionMatch(currentUser.office, v.region) : false))
+    );
+  }, [regionalConfig.vehicles, task.region, currentUser?.office]);
+
+  const defaultDriverOption = useMemo(() => {
+    if (existingSlip?.driver) return existingSlip.driver;
+    if (regionDrivers.length > 0) return regionDrivers[0].name;
+    return 'N/A (COMMUTE)';
+  }, [existingSlip?.driver, regionDrivers]);
+
+  const defaultVehicleOption = useMemo(() => {
+    if (existingSlip?.vehiclePlateNumber) return existingSlip.vehiclePlateNumber;
+    if (regionVehicles.length > 0) return formatVehicleDispatchLabel(regionVehicles[0]);
+    return 'N/A (COMMUTE)';
+  }, [existingSlip?.vehiclePlateNumber, regionVehicles]);
+
   const [timeOfArrival, setTimeOfArrival] = useState(existingSlip?.timeOfArrival || '');
   const [teamLeader, setTeamLeader] = useState(existingSlip?.teamLeader || task.assignedTo.toUpperCase());
   const [teamMembers, setTeamMembers] = useState(existingSlip?.teamMembers || 'NONE');
-  const [driver, setDriver] = useState(existingSlip?.driver || 'HANNIBAL C. ECOBEN');
-  const [vehiclePlateNumber, setVehiclePlateNumber] = useState(existingSlip?.vehiclePlateNumber || 'AVANZA SAB 9141');
+  const [driver, setDriver] = useState(defaultDriverOption);
+  const [vehiclePlateNumber, setVehiclePlateNumber] = useState(defaultVehicleOption);
 
   // Status computation based on user role and hierarchy
   const determineInitialStatus = (): DispatchStatus => {
@@ -801,32 +837,71 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
             </div>
           </div>
 
-          {/* Driver & Vehicle */}
+          {/* Driver & Vehicle Selection Dropdowns (From Regional Configuration) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Driver Name
-              </label>
-              <input
-                type="text"
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Driver Name
+                </label>
+                <span className="text-[10.5px] text-slate-400">
+                  {task.region} Roster ({regionDrivers.length})
+                </span>
+              </div>
+              <select
                 value={driver}
-                onChange={(e) => setDriver(e.target.value.toUpperCase())}
-                placeholder="e.g. HANNIBAL C. ECOBEN"
-                className="w-full text-xs border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-[#056839]"
-              />
+                onChange={(e) => setDriver(e.target.value)}
+                className="w-full text-xs font-semibold bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839] cursor-pointer"
+              >
+                {existingSlip?.driver &&
+                  existingSlip.driver !== 'N/A (COMMUTE)' &&
+                  !regionDrivers.some((d) => d.name === existingSlip.driver) && (
+                    <option value={existingSlip.driver}>
+                      {existingSlip.driver} (Saved on Dispatch)
+                    </option>
+                  )}
+                {regionDrivers.map((d) => (
+                  <option key={d.id} value={d.name}>
+                    {d.name} ({d.region})
+                  </option>
+                ))}
+                <option value="N/A (COMMUTE)">N/A (COMMUTE / NO OFFICIAL DRIVER)</option>
+              </select>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Vehicle Plate Number
-              </label>
-              <input
-                type="text"
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Vehicle &amp; Plate Number
+                </label>
+                <span className="text-[10.5px] text-slate-400">
+                  {task.region} Vehicles ({regionVehicles.length})
+                </span>
+              </div>
+              <select
                 value={vehiclePlateNumber}
-                onChange={(e) => setVehiclePlateNumber(e.target.value.toUpperCase())}
-                placeholder="e.g. AVANZA SAB 9141"
-                className="w-full text-xs border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-[#056839]"
-              />
+                onChange={(e) => setVehiclePlateNumber(e.target.value)}
+                className="w-full text-xs font-semibold font-mono bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839] cursor-pointer tabular-nums"
+              >
+                {existingSlip?.vehiclePlateNumber &&
+                  existingSlip.vehiclePlateNumber !== 'N/A (COMMUTE)' &&
+                  !regionVehicles.some(
+                    (v) => formatVehicleDispatchLabel(v) === existingSlip.vehiclePlateNumber
+                  ) && (
+                    <option value={existingSlip.vehiclePlateNumber}>
+                      {existingSlip.vehiclePlateNumber} (Saved on Dispatch)
+                    </option>
+                  )}
+                {regionVehicles.map((v) => {
+                  const formattedLabel = formatVehicleDispatchLabel(v);
+                  return (
+                    <option key={v.id} value={formattedLabel}>
+                      {v.model} — {v.plateNumber} ({v.region})
+                    </option>
+                  );
+                })}
+                <option value="N/A (COMMUTE)">N/A (COMMUTE / NO OFFICIAL VEHICLE)</option>
+              </select>
             </div>
           </div>
 
