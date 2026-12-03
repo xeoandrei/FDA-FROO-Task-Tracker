@@ -22,6 +22,7 @@ import {
   RegionalDriverItem,
   RegionalVehicleItem,
   formatVehicleDispatchLabel,
+  getRegionSortIndex,
 } from '../utils/regionalConfigStorage';
 import { doesRegionMatch } from '../utils/taskAuthorization';
 import { logSystemAction } from '../utils/authStorage';
@@ -60,17 +61,20 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
 
   const allOffices = systemConfig.offices?.length ? systemConfig.offices : FROO_OFFICES;
 
-  // Compute the list of Regional / FROO offices the logged-in user is authorized to manage
+  // Compute the list of Regional / FROO offices the logged-in user is authorized to manage, sorted in canonical region order
   const authorizedOffices = useMemo(() => {
-    if (isGlobalAdmin) return allOffices;
-    if (allowedRegions && allowedRegions.length > 0) {
-      return allOffices.filter((o) =>
-        allowedRegions.some((ar) => doesRegionMatch(o.code, ar) || doesRegionMatch(o.name, ar))
-      );
-    }
-    return allOffices.filter(
-      (o) =>
-        doesRegionMatch(o.code, currentUser.office) || doesRegionMatch(o.name, currentUser.office)
+    const filtered = isGlobalAdmin
+      ? [...allOffices]
+      : allowedRegions && allowedRegions.length > 0
+      ? allOffices.filter((o) =>
+          allowedRegions.some((ar) => doesRegionMatch(o.code, ar) || doesRegionMatch(o.name, ar))
+        )
+      : allOffices.filter(
+          (o) =>
+            doesRegionMatch(o.code, currentUser.office) || doesRegionMatch(o.name, currentUser.office)
+        );
+    return filtered.sort(
+      (a, b) => getRegionSortIndex(a.code || a.name) - getRegionSortIndex(b.code || b.name)
     );
   }, [allOffices, isGlobalAdmin, allowedRegions, currentUser.office]);
 
@@ -146,31 +150,43 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
     return doesRegionMatch(itemRegion, selectedRegionScope);
   };
 
-  // Filtered Drivers & Vehicles in the user's jurisdiction and active filter
+  // Filtered Drivers & Vehicles in the user's jurisdiction and active filter, sorted by canonical region order
   const visibleDrivers = useMemo(() => {
-    return regionalConfig.drivers.filter((d) => {
-      if (!matchesActiveScope(d.region)) return false;
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase().trim();
-      return (
-        d.name.toLowerCase().includes(q) ||
-        d.region.toLowerCase().includes(q) ||
-        (d.designation || '').toLowerCase().includes(q)
-      );
-    });
+    return regionalConfig.drivers
+      .filter((d) => {
+        if (!matchesActiveScope(d.region)) return false;
+        if (!searchQuery.trim()) return true;
+        const q = searchQuery.toLowerCase().trim();
+        return (
+          d.name.toLowerCase().includes(q) ||
+          d.region.toLowerCase().includes(q) ||
+          (d.designation || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const regDiff = getRegionSortIndex(a.region) - getRegionSortIndex(b.region);
+        if (regDiff !== 0) return regDiff;
+        return a.name.localeCompare(b.name);
+      });
   }, [regionalConfig.drivers, selectedRegionScope, searchQuery, authorizedOffices]);
 
   const visibleVehicles = useMemo(() => {
-    return regionalConfig.vehicles.filter((v) => {
-      if (!matchesActiveScope(v.region)) return false;
-      if (!searchQuery.trim()) return true;
-      const q = searchQuery.toLowerCase().trim();
-      return (
-        v.model.toLowerCase().includes(q) ||
-        v.plateNumber.toLowerCase().includes(q) ||
-        v.region.toLowerCase().includes(q)
-      );
-    });
+    return regionalConfig.vehicles
+      .filter((v) => {
+        if (!matchesActiveScope(v.region)) return false;
+        if (!searchQuery.trim()) return true;
+        const q = searchQuery.toLowerCase().trim();
+        return (
+          v.model.toLowerCase().includes(q) ||
+          v.plateNumber.toLowerCase().includes(q) ||
+          v.region.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const regDiff = getRegionSortIndex(a.region) - getRegionSortIndex(b.region);
+        if (regDiff !== 0) return regDiff;
+        return `${a.model} ${a.plateNumber}`.localeCompare(`${b.model} ${b.plateNumber}`);
+      });
   }, [regionalConfig.vehicles, selectedRegionScope, searchQuery, authorizedOffices]);
 
   // Total counts in authorized jurisdiction

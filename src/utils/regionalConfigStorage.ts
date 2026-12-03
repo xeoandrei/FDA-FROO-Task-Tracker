@@ -1,4 +1,36 @@
 import { useState, useEffect } from 'react';
+import { doesRegionMatch } from './taskAuthorization';
+
+export const CANONICAL_REGION_ORDER: string[] = [
+  'Region 1',
+  'Region 2',
+  'Region 3',
+  'Region CAR',
+  'Region 4A',
+  'Region 4B',
+  'Region NCR',
+  'Region 5',
+  'Region 6',
+  'Region 7',
+  'Region 8',
+  'Region 10',
+  'Region 11',
+  'Region 13',
+  'Region 9',
+  'Region 12 / BARMM',
+  'ODDG-FROO',
+  'FDA Centers',
+  'LSSC',
+  'CSL',
+  'PPO',
+];
+
+export function getRegionSortIndex(region: string): number {
+  const idx = CANONICAL_REGION_ORDER.findIndex((canonical) =>
+    doesRegionMatch(region, canonical)
+  );
+  return idx === -1 ? 999 : idx;
+}
 
 export interface RegionalDriverItem {
   id: string;
@@ -30,13 +62,6 @@ export interface RegionalConfigData {
 const REGIONAL_CONFIG_STORAGE_KEY = 'froo_regional_config_v1';
 
 export const DEFAULT_REGIONAL_DRIVERS: RegionalDriverItem[] = [
-  {
-    id: 'drv-default-1',
-    name: 'HANNIBAL C. ECOBEN',
-    region: 'Region NCR',
-    designation: 'Administrative Aide / Driver II',
-    status: 'Active',
-  },
   {
     id: 'drv-default-2',
     name: 'ROBERTO M. DELA CRUZ',
@@ -73,6 +98,13 @@ export const DEFAULT_REGIONAL_DRIVERS: RegionalDriverItem[] = [
     status: 'Active',
   },
   {
+    id: 'drv-default-1',
+    name: 'HANNIBAL C. ECOBEN',
+    region: 'Region NCR',
+    designation: 'Administrative Aide / Driver II',
+    status: 'Active',
+  },
+  {
     id: 'drv-default-7',
     name: 'FERDINAND R. REYES',
     region: 'Region 7',
@@ -96,13 +128,6 @@ export const DEFAULT_REGIONAL_DRIVERS: RegionalDriverItem[] = [
 ];
 
 export const DEFAULT_REGIONAL_VEHICLES: RegionalVehicleItem[] = [
-  {
-    id: 'veh-default-1',
-    model: 'AVANZA',
-    plateNumber: 'SAB 9141',
-    region: 'Region NCR',
-    status: 'Active',
-  },
   {
     id: 'veh-default-2',
     model: 'TOYOTA INNOVA',
@@ -136,6 +161,13 @@ export const DEFAULT_REGIONAL_VEHICLES: RegionalVehicleItem[] = [
     model: 'TOYOTA HIACE',
     plateNumber: 'SAE 5501',
     region: 'Region 4A',
+    status: 'Active',
+  },
+  {
+    id: 'veh-default-1',
+    model: 'AVANZA',
+    plateNumber: 'SAB 9141',
+    region: 'Region NCR',
     status: 'Active',
   },
   {
@@ -187,7 +219,7 @@ export function normalizeRegionalConfig(
     return defaults;
   }
 
-  const drivers: RegionalDriverItem[] = Array.isArray(raw.drivers)
+  const drivers: RegionalDriverItem[] = (Array.isArray(raw.drivers)
     ? raw.drivers
         .map((d: any, idx: number) => ({
           id: String(d?.id || `drv-${idx}-${Date.now()}`),
@@ -201,9 +233,14 @@ export function normalizeRegionalConfig(
           updatedBy: d?.updatedBy,
         }))
         .filter((d) => Boolean(d.name) && Boolean(d.region))
-    : defaults.drivers;
+    : defaults.drivers
+  ).sort((a, b) => {
+    const regDiff = getRegionSortIndex(a.region) - getRegionSortIndex(b.region);
+    if (regDiff !== 0) return regDiff;
+    return a.name.localeCompare(b.name);
+  });
 
-  const vehicles: RegionalVehicleItem[] = Array.isArray(raw.vehicles)
+  const vehicles: RegionalVehicleItem[] = (Array.isArray(raw.vehicles)
     ? raw.vehicles
         .map((v: any, idx: number) => ({
           id: String(v?.id || `veh-${idx}-${Date.now()}`),
@@ -221,7 +258,12 @@ export function normalizeRegionalConfig(
           updatedBy: v?.updatedBy,
         }))
         .filter((v) => Boolean(v.model) && Boolean(v.plateNumber) && Boolean(v.region))
-    : defaults.vehicles;
+    : defaults.vehicles
+  ).sort((a, b) => {
+    const regDiff = getRegionSortIndex(a.region) - getRegionSortIndex(b.region);
+    if (regDiff !== 0) return regDiff;
+    return `${a.model} ${a.plateNumber}`.localeCompare(`${b.model} ${b.plateNumber}`);
+  });
 
   return {
     drivers,
