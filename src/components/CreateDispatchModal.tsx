@@ -13,8 +13,13 @@ import { Task, DispatchSlip, DispatchStatus } from '../types/task';
 import { UserAccount } from '../types/auth';
 import { generateDispatchControlNumber } from '../utils/dispatchNumber';
 import { getStoredTasks } from '../utils/storage';
-import { useRegionalConfig, formatVehicleDispatchLabel } from '../utils/regionalConfigStorage';
+import {
+  useRegionalConfig,
+  formatVehicleDispatchLabel,
+  getRegionSortIndex,
+} from '../utils/regionalConfigStorage';
 import { doesRegionMatch } from '../utils/taskAuthorization';
+import { getClusterForRegion } from '../data/clusters';
 
 interface CreateDispatchModalProps {
   isOpen: boolean;
@@ -265,37 +270,67 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
   );
   const [regionalConfig] = useRegionalConfig();
 
-  // Filter active drivers registered for this task's region
-  const regionDrivers = useMemo(() => {
-    return regionalConfig.drivers.filter(
-      (d) =>
-        d.status === 'Active' &&
-        (doesRegionMatch(task.region, d.region) ||
-          (currentUser?.office ? doesRegionMatch(currentUser.office, d.region) : false))
+  // Resolve the cluster for the task's region (or current user's office) so staff can select any driver/vehicle within their Cluster
+  const activeCluster = useMemo(() => {
+    return (
+      getClusterForRegion(task.region) ||
+      (currentUser?.office ? getClusterForRegion(currentUser.office) : undefined)
     );
-  }, [regionalConfig.drivers, task.region, currentUser?.office]);
+  }, [task.region, currentUser?.office]);
 
-  // Filter active vehicles registered for this task's region
+  const clusterRegions = useMemo(() => {
+    return activeCluster ? activeCluster.regions : [];
+  }, [activeCluster]);
+
+  // Filter active drivers registered within the task's Cluster (or matching the task's region / user's office)
+  const regionDrivers = useMemo(() => {
+    return regionalConfig.drivers
+      .filter((d) => {
+        if (d.status !== 'Active') return false;
+        if (doesRegionMatch(task.region, d.region)) return true;
+        if (currentUser?.office && doesRegionMatch(currentUser.office, d.region)) return true;
+        if (clusterRegions.some((cr) => doesRegionMatch(cr, d.region))) return true;
+        return false;
+      })
+      .sort((a, b) => {
+        const regDiff = getRegionSortIndex(a.region) - getRegionSortIndex(b.region);
+        if (regDiff !== 0) return regDiff;
+        return a.name.localeCompare(b.name);
+      });
+  }, [regionalConfig.drivers, task.region, currentUser?.office, clusterRegions]);
+
+  // Filter active vehicles registered within the task's Cluster (or matching the task's region / user's office)
   const regionVehicles = useMemo(() => {
-    return regionalConfig.vehicles.filter(
-      (v) =>
-        v.status === 'Active' &&
-        (doesRegionMatch(task.region, v.region) ||
-          (currentUser?.office ? doesRegionMatch(currentUser.office, v.region) : false))
-    );
-  }, [regionalConfig.vehicles, task.region, currentUser?.office]);
+    return regionalConfig.vehicles
+      .filter((v) => {
+        if (v.status !== 'Active') return false;
+        if (doesRegionMatch(task.region, v.region)) return true;
+        if (currentUser?.office && doesRegionMatch(currentUser.office, v.region)) return true;
+        if (clusterRegions.some((cr) => doesRegionMatch(cr, v.region))) return true;
+        return false;
+      })
+      .sort((a, b) => {
+        const regDiff = getRegionSortIndex(a.region) - getRegionSortIndex(b.region);
+        if (regDiff !== 0) return regDiff;
+        return `${a.model} ${a.plateNumber}`.localeCompare(`${b.model} ${b.plateNumber}`);
+      });
+  }, [regionalConfig.vehicles, task.region, currentUser?.office, clusterRegions]);
 
   const defaultDriverOption = useMemo(() => {
     if (existingSlip?.driver) return existingSlip.driver;
+    const exactRegionDriver = regionDrivers.find((d) => doesRegionMatch(task.region, d.region));
+    if (exactRegionDriver) return exactRegionDriver.name;
     if (regionDrivers.length > 0) return regionDrivers[0].name;
     return 'N/A (COMMUTE)';
-  }, [existingSlip?.driver, regionDrivers]);
+  }, [existingSlip?.driver, regionDrivers, task.region]);
 
   const defaultVehicleOption = useMemo(() => {
     if (existingSlip?.vehiclePlateNumber) return existingSlip.vehiclePlateNumber;
+    const exactRegionVehicle = regionVehicles.find((v) => doesRegionMatch(task.region, v.region));
+    if (exactRegionVehicle) return formatVehicleDispatchLabel(exactRegionVehicle);
     if (regionVehicles.length > 0) return formatVehicleDispatchLabel(regionVehicles[0]);
     return 'N/A (COMMUTE)';
-  }, [existingSlip?.vehiclePlateNumber, regionVehicles]);
+  }, [existingSlip?.vehiclePlateNumber, regionVehicles, task.region]);
 
   const [timeOfArrival, setTimeOfArrival] = useState(existingSlip?.timeOfArrival || '');
   const [teamLeader, setTeamLeader] = useState(existingSlip?.teamLeader || task.assignedTo.toUpperCase());
@@ -845,7 +880,7 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
                   Driver Name
                 </label>
                 <span className="text-[10.5px] text-slate-400">
-                  {task.region} Roster ({regionDrivers.length})
+                  {activeCluster ? `${activeCluster.code} Cluster` : task.region} Roster ({regionDrivers.length})
                 </span>
               </div>
               <select
@@ -875,7 +910,7 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
                   Vehicle &amp; Plate Number
                 </label>
                 <span className="text-[10.5px] text-slate-400">
-                  {task.region} Vehicles ({regionVehicles.length})
+                  {activeCluster ? `${activeCluster.code} Cluster` : task.region} Vehicles ({regionVehicles.length})
                 </span>
               </div>
               <select
