@@ -121,11 +121,18 @@ async function fetchTaskById(taskId: string): Promise<any | null> {
       recommendedBy: {
         name: ds.recommended_by_name,
         title: ds.recommended_by_title,
+        signatureDataUrl: ds.recommended_by_signature || undefined,
+        signedBy: ds.recommended_by_signed_by || undefined,
+        signedAt: ds.recommended_by_signed_at || undefined,
       },
       approvedBy: {
         name: ds.approved_by_name,
         title: ds.approved_by_title,
-        signedBy: ds.approver_first_name ? `${ds.approver_first_name} ${ds.approver_last_name}` : undefined,
+        signatureDataUrl: ds.approved_by_signature || undefined,
+        signedBy:
+          ds.approved_by_signed_by ||
+          (ds.approver_first_name ? `${ds.approver_first_name} ${ds.approver_last_name}` : undefined),
+        signedAt: ds.approved_at || undefined,
       },
       status: ds.status,
       createdAt: ds.created_at,

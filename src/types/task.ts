@@ -14,9 +14,13 @@ export interface ActivityItem {
 
 export type DispatchStatus =
   | 'Draft'
+  | 'Pending RFO Approval'
+  | 'Pending REU Approval'
+  | 'Pending ODDG FROO Approval'
   | 'Pending Regional Supervisor Approval'
   | 'Pending ODDG Approval'
   | 'Approved'
+  | 'Disapproved'
   | 'Rejected';
 
 export interface DispatchSlip {
@@ -43,12 +47,17 @@ export interface DispatchSlip {
   recommendedBy: {
     name: string;
     title: string;
+    signatureDataUrl?: string;
+    signedBy?: string;
+    signedAt?: string;
   };
   approvedBy: {
     name: string;
     title: string;
+    signatureDataUrl?: string;
     signatureDate?: string;
     signedBy?: string;
+    signedAt?: string;
   };
   status: DispatchStatus;
   createdAt: string;

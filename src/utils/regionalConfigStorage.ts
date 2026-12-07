@@ -52,9 +52,30 @@ export interface RegionalVehicleItem {
   updatedBy?: string;
 }
 
+export interface RegionalSignatureItem {
+  id: string;
+  userId?: string;
+  userEmail?: string;
+  officerName: string;
+  position: string;
+  office: string;
+  signatureDataUrl: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export const ELIGIBLE_SIGNATURE_POSITIONS: string[] = [
+  'Regional Supervisor',
+  'REU - Area Supervisor',
+  'Cluster Director',
+  'ODDG FROO EA',
+  'Deputy Director General (DDG-FROO)',
+];
+
 export interface RegionalConfigData {
   drivers: RegionalDriverItem[];
   vehicles: RegionalVehicleItem[];
+  signatures: RegionalSignatureItem[];
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -204,10 +225,76 @@ export function formatVehicleDispatchLabel(vehicle: Pick<RegionalVehicleItem, 'm
   return model || plate || 'N/A (COMMUTE)';
 }
 
+/**
+ * Helper to look up a signatory's transparent PNG signature by userEmail, userId, officerName, or position+office
+ */
+export function findSignatureForOfficer(
+  signatures: RegionalSignatureItem[] | undefined,
+  criteria: {
+    userId?: string;
+    userEmail?: string;
+    officerName?: string;
+    position?: string;
+    office?: string;
+  }
+): RegionalSignatureItem | undefined {
+  if (!Array.isArray(signatures) || signatures.length === 0) return undefined;
+
+  if (criteria.userId) {
+    const byId = signatures.find((s) => s.userId && s.userId === criteria.userId);
+    if (byId) return byId;
+  }
+
+  if (criteria.userEmail) {
+    const normEmail = criteria.userEmail.trim().toLowerCase();
+    const byEmail = signatures.find(
+      (s) => s.userEmail && s.userEmail.trim().toLowerCase() === normEmail
+    );
+    if (byEmail) return byEmail;
+  }
+
+  if (criteria.officerName) {
+    const normTarget = criteria.officerName
+      .replace(/[^A-Za-z0-9\s]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toUpperCase();
+    if (normTarget) {
+      const byExactName = signatures.find((s) => {
+        const normSigName = (s.officerName || '')
+          .replace(/[^A-Za-z0-9\s]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toUpperCase();
+        return (
+          normSigName === normTarget ||
+          normTarget.includes(normSigName) ||
+          normSigName.includes(normTarget)
+        );
+      });
+      if (byExactName) return byExactName;
+    }
+  }
+
+  if (criteria.position && criteria.office) {
+    const normPos = criteria.position.trim().toLowerCase();
+    const byPosAndOffice = signatures.find(
+      (s) =>
+        s.position.trim().toLowerCase() === normPos &&
+        (doesRegionMatch(s.office, criteria.office!) ||
+          s.office.trim().toLowerCase() === criteria.office!.trim().toLowerCase())
+    );
+    if (byPosAndOffice) return byPosAndOffice;
+  }
+
+  return undefined;
+}
+
 export function getDefaultRegionalConfig(): RegionalConfigData {
   return {
     drivers: DEFAULT_REGIONAL_DRIVERS.map((d) => ({ ...d })),
     vehicles: DEFAULT_REGIONAL_VEHICLES.map((v) => ({ ...v })),
+    signatures: [],
   };
 }
 
@@ -265,9 +352,33 @@ export function normalizeRegionalConfig(
     return `${a.model} ${a.plateNumber}`.localeCompare(`${b.model} ${b.plateNumber}`);
   });
 
+  const signatures: RegionalSignatureItem[] = (Array.isArray(raw.signatures)
+    ? raw.signatures
+        .map((s: any, idx: number) => ({
+          id: String(s?.id || `sig-${idx}-${Date.now()}`),
+          userId: s?.userId ? String(s.userId).trim() : undefined,
+          userEmail: s?.userEmail ? String(s.userEmail).trim().toLowerCase() : undefined,
+          officerName: String(s?.officerName || '')
+            .trim()
+            .toUpperCase(),
+          position: String(s?.position || 'Regional Supervisor').trim(),
+          office: String(s?.office || 'Region NCR').trim(),
+          signatureDataUrl: String(s?.signatureDataUrl || '').trim(),
+          updatedAt: s?.updatedAt,
+          updatedBy: s?.updatedBy,
+        }))
+        .filter((s) => Boolean(s.officerName) && Boolean(s.signatureDataUrl))
+    : []
+  ).sort((a, b) => {
+    const regDiff = getRegionSortIndex(a.office) - getRegionSortIndex(b.office);
+    if (regDiff !== 0) return regDiff;
+    return a.officerName.localeCompare(b.officerName);
+  });
+
   return {
     drivers,
     vehicles,
+    signatures,
     updatedAt: raw.updatedAt,
     updatedBy: raw.updatedBy,
   };

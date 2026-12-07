@@ -388,9 +388,13 @@ export const api = {
     });
   },
 
-  async approveDispatch(dispatchId: string): Promise<{ success: boolean; id: string; status: string }> {
+  async approveDispatch(
+    dispatchId: string,
+    payload?: { stage?: 'recommend' | 'approve'; signatureDataUrl?: string }
+  ): Promise<{ success: boolean; id: string; stage?: string; status: string }> {
     return request(`/api/dispatches/${dispatchId}/approve`, {
       method: 'POST',
+      body: JSON.stringify(payload || { stage: 'approve' }),
     });
   },
 

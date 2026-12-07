@@ -3,6 +3,7 @@ import { X, Download, Check, Edit, AlertCircle } from 'lucide-react';
 import { DispatchSlip, Task } from '../types/task';
 import { exportDispatchSlipToPdf } from '../utils/pdfExport';
 import { FDA_LETTERHEAD_DATA_URI } from '../data/letterheadBase64';
+import { useRegionalConfig, findSignatureForOfficer } from '../utils/regionalConfigStorage';
 
 interface DispatchSlipPreviewModalProps {
   slip: DispatchSlip | null;
@@ -23,6 +24,7 @@ export const DispatchSlipPreviewModal: React.FC<DispatchSlipPreviewModalProps> =
   const [isExporting, setIsExporting] = useState(false);
   const [exportSuccess, setExportSuccess] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
+  const [regionalConfig] = useRegionalConfig();
 
   // Consolidate actual task & slip data
   const {
@@ -59,8 +61,8 @@ export const DispatchSlipPreviewModal: React.FC<DispatchSlipPreviewModalProps> =
         },
         othersPurpose: '',
         timeOfArrival: '',
-        recommendedBy: { name: '', title: '' },
-        approvedBy: { name: '', title: '' },
+        recommendedBy: { name: '', title: '', signatureDataUrl: undefined as string | undefined },
+        approvedBy: { name: '', title: '', signatureDataUrl: undefined as string | undefined },
       };
     }
 
@@ -88,6 +90,52 @@ export const DispatchSlipPreviewModal: React.FC<DispatchSlipPreviewModalProps> =
         ? slip.targetDates
         : estList.map(() => resolvedDispatchDate);
 
+    const recName =
+      slip.recommendedBy?.name === 'GOMEL C. GABUNA, LLB, MDM, CESE'
+        ? 'JON JOSEPH H. MEDRANO'
+        : (slip.recommendedBy?.name ?? '');
+    const recTitle =
+      slip.recommendedBy?.title === 'Executive Assistant Designate for FROO, Director II, NLC'
+        ? 'Executive Assistant III, ODDG-FROO'
+        : (slip.recommendedBy?.title ?? '');
+
+    const appName = slip.approvedBy?.name ?? '';
+    const appTitle = slip.approvedBy?.title ?? '';
+
+    const isRecommendedSigned = Boolean(
+      slip.recommendedBy?.signatureDataUrl ||
+        slip.recommendedBy?.signedAt ||
+        slip.recommendedBy?.signedBy ||
+        slip.status === 'Approved'
+    );
+
+    const isApprovedSigned = Boolean(
+      slip.approvedBy?.signatureDataUrl ||
+        slip.approvedBy?.signedAt ||
+        slip.approvedBy?.signedBy ||
+        slip.status === 'Approved'
+    );
+
+    const resolvedRecSignature =
+      slip.recommendedBy?.signatureDataUrl ||
+      (isRecommendedSigned
+        ? findSignatureForOfficer(regionalConfig.signatures, {
+            officerName: recName,
+            userEmail: slip.recommendedBy?.signedBy,
+            office: task?.region,
+          })?.signatureDataUrl
+        : undefined);
+
+    const resolvedAppSignature =
+      slip.approvedBy?.signatureDataUrl ||
+      (isApprovedSigned
+        ? findSignatureForOfficer(regionalConfig.signatures, {
+            officerName: appName,
+            userEmail: slip.approvedBy?.signedBy,
+            office: task?.region,
+          })?.signatureDataUrl
+        : undefined);
+
     return {
       establishments: estList,
       locations: locList,
@@ -107,21 +155,17 @@ export const DispatchSlipPreviewModal: React.FC<DispatchSlipPreviewModalProps> =
       othersPurpose: slip.othersPurpose || (task?.category === 'Others' ? task.originDetails || '' : ''),
       timeOfArrival: slip.timeOfArrival || '________________________',
       recommendedBy: {
-        name:
-          slip.recommendedBy?.name === 'GOMEL C. GABUNA, LLB, MDM, CESE'
-            ? 'JON JOSEPH H. MEDRANO'
-            : (slip.recommendedBy?.name ?? ''),
-        title:
-          slip.recommendedBy?.title === 'Executive Assistant Designate for FROO, Director II, NLC'
-            ? 'Executive Assistant III, ODDG-FROO'
-            : (slip.recommendedBy?.title ?? ''),
+        name: recName,
+        title: recTitle,
+        signatureDataUrl: resolvedRecSignature,
       },
       approvedBy: {
-        name: slip.approvedBy?.name ?? '',
-        title: slip.approvedBy?.title ?? '',
+        name: appName,
+        title: appTitle,
+        signatureDataUrl: resolvedAppSignature,
       },
     };
-  }, [slip, task]);
+  }, [slip, task, regionalConfig.signatures]);
 
   // Determine pagination: if establishments or locations exceed 3, generate Annex page
   const isMultiPage = establishments.length > 3 || locations.length > 3;
@@ -438,9 +482,18 @@ export const DispatchSlipPreviewModal: React.FC<DispatchSlipPreviewModalProps> =
                 <div className="mt-auto pt-3 space-y-5">
                   {/* Recommended / Requested by */}
                   <div>
-                    <div className="text-[14.5px] font-medium mb-4">Recommended/ Requested by:</div>
-                    <div className="pl-6">
-                      <div className="font-extrabold text-[15.5px] uppercase tracking-wide text-slate-950">
+                    <div className="text-[14.5px] font-medium mb-1">Recommended/ Requested by:</div>
+                    <div className="pl-6 relative pt-2">
+                      {recommendedBy.signatureDataUrl ? (
+                        <img
+                          src={recommendedBy.signatureDataUrl}
+                          alt={`${recommendedBy.name} Signature`}
+                          className="h-[54px] max-w-[230px] object-contain -mb-3.5 relative z-20 pointer-events-none select-none"
+                        />
+                      ) : (
+                        <div className="h-4" />
+                      )}
+                      <div className="font-extrabold text-[15.5px] uppercase tracking-wide text-slate-950 relative z-10">
                         {recommendedBy.name}
                       </div>
                       <div className="text-[13.5px] text-slate-800 font-medium">
@@ -451,7 +504,7 @@ export const DispatchSlipPreviewModal: React.FC<DispatchSlipPreviewModalProps> =
 
                   {/* Approved by */}
                   <div>
-                    <div className="text-[14.5px] font-medium mb-4 flex items-center justify-between">
+                    <div className="text-[14.5px] font-medium mb-1 flex items-center justify-between">
                       <span>Approved by:</span>
                       {slip.status === 'Approved' && (
                         <span className="text-[11px] font-sans font-bold text-emerald-800 border border-emerald-600 px-2 py-0.5 rounded uppercase tracking-wider">
@@ -459,8 +512,17 @@ export const DispatchSlipPreviewModal: React.FC<DispatchSlipPreviewModalProps> =
                         </span>
                       )}
                     </div>
-                    <div className="pl-6">
-                      <div className="font-extrabold text-[15.5px] uppercase tracking-wide text-slate-950">
+                    <div className="pl-6 relative pt-2">
+                      {approvedBy.signatureDataUrl ? (
+                        <img
+                          src={approvedBy.signatureDataUrl}
+                          alt={`${approvedBy.name} Signature`}
+                          className="h-[54px] max-w-[230px] object-contain -mb-3.5 relative z-20 pointer-events-none select-none"
+                        />
+                      ) : (
+                        <div className="h-4" />
+                      )}
+                      <div className="font-extrabold text-[15.5px] uppercase tracking-wide text-slate-950 relative z-10">
                         {approvedBy.name}
                       </div>
                       <div className="text-[13.5px] text-slate-800 font-medium">
@@ -581,9 +643,22 @@ export const DispatchSlipPreviewModal: React.FC<DispatchSlipPreviewModalProps> =
                     </div>
 
                     <div>
-                      <div className="text-[14px] font-medium mb-4">Certified Correct / Recommending:</div>
-                      <div className="font-bold text-[15px] uppercase text-slate-950">{recommendedBy.name}</div>
-                      <div className="text-[13px] text-slate-700">{recommendedBy.title}</div>
+                      <div className="text-[14px] font-medium mb-1">Certified Correct / Recommending:</div>
+                      <div className="relative pt-2">
+                        {recommendedBy.signatureDataUrl ? (
+                          <img
+                            src={recommendedBy.signatureDataUrl}
+                            alt={`${recommendedBy.name} Signature`}
+                            className="h-[50px] max-w-[210px] object-contain -mb-3 relative z-20 pointer-events-none select-none"
+                          />
+                        ) : (
+                          <div className="h-4" />
+                        )}
+                        <div className="font-bold text-[15px] uppercase text-slate-950 relative z-10">
+                          {recommendedBy.name}
+                        </div>
+                        <div className="text-[13px] text-slate-700">{recommendedBy.title}</div>
+                      </div>
                     </div>
                   </div>
 

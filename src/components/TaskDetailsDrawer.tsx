@@ -43,6 +43,7 @@ import { getRegionsForCluster, resolveUserClusterCode } from '../data/clusters';
 import { CreateDispatchModal } from './CreateDispatchModal';
 import { DispatchSlipPreviewModal } from './DispatchSlipPreviewModal';
 import { useSystemConfig } from '../utils/systemConfigStorage';
+import { useRegionalConfig, findSignatureForOfficer } from '../utils/regionalConfigStorage';
 import { api } from '../api/client';
 
 interface TaskDetailsDrawerProps {
@@ -71,6 +72,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
   onPromptReceiveTask,
 }) => {
   const [systemConfig] = useSystemConfig();
+  const [regionalConfig] = useRegionalConfig();
   const dynamicOutcomes = systemConfig.outcomes?.length ? systemConfig.outcomes : OUTCOMES;
 
   // Dispatch state
@@ -121,10 +123,10 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
   const [isConfirmingDeleteTask, setIsConfirmingDeleteTask] = useState(false);
   const [isDeletingTask, setIsDeletingTask] = useState(false);
 
-  // Inline confirmation for Dispatch Slip actions (Approve / Reject / Delete)
+  // Inline confirmation for Dispatch Slip actions (Recommending Approval / Approved by / Disapproved / Delete)
   const [confirmingDispatchAction, setConfirmingDispatchAction] = useState<{
     slipId: string;
-    type: 'approve' | 'reject' | 'delete';
+    type: 'recommend' | 'approve' | 'reject' | 'delete';
   } | null>(null);
   const [rejectDispatchReason, setRejectDispatchReason] = useState('');
 
@@ -640,65 +642,237 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
     }
   };
 
-  // Dispatch Approval / Rejection logic based on specified hierarchy:
-  // Standard user accounts are NOT allowed to approve dispatches.
-  // if standard staff -> regional supervisors can approve
-  // if regional supervisors & cluster directors -> oddg froo only can approve
-  const canApproveSlip = (slip: DispatchSlip): { canApprove: boolean; reason?: string } => {
-    if (!currentUser) return { canApprove: false, reason: 'Authentication required' };
-
-    // Standard / Rank & File staff are strictly barred from approving dispatch slips
-    if (currentUser.role === 'STANDARD' || (currentUser.role as string) === 'RANK_AND_FILE') {
-      return { canApprove: false, reason: 'Standard staff accounts are not authorized to approve dispatch slips.' };
-    }
-
-    if (currentUser.role === 'SUPERADMIN') return { canApprove: true };
-
-    if (slip.status === 'Pending Regional Supervisor Approval') {
-      // Allowed: Regional Supervisor of that region, Cluster Director of that cluster, Admin (ODDG-FROO), or Superadmin
-      if (currentUser.role === 'ADMIN') return { canApprove: true };
-      if (currentUser.role === 'CLUSTER_DIRECTOR') {
-        const clusterRegions = getRegionsForCluster(resolveUserClusterCode(currentUser));
-        if (
-          doesRegionMatch(task.region, currentUser.office) ||
-          clusterRegions.some((r) => doesRegionMatch(task.region, r))
-        ) {
-          return { canApprove: true };
-        }
-        return { canApprove: false, reason: `Requires Cluster Director or Supervisor of ${task.region}` };
-      }
-      if (currentUser.role === 'REGIONAL_SUPERVISOR') {
-        if (doesRegionMatch(task.region, currentUser.office)) {
-          return { canApprove: true };
-        }
-        return { canApprove: false, reason: `Requires Supervisor of ${task.region}` };
-      }
-      return { canApprove: false, reason: 'Requires RS / CD or ODDG-FROO approval' };
-    }
-
-    if (slip.status === 'Pending ODDG Approval') {
-      // Allowed: strictly ODDG-FROO Admin or Superadmin
-      if (currentUser.role === 'ADMIN' || currentUser.office === 'ODDG-FROO') {
-        return { canApprove: true };
-      }
-      return { canApprove: false, reason: 'Requires approval by Deputy Director General (ODDG-FROO)' };
-    }
-
-    return { canApprove: false };
+  // Sequential Two-Stage Dispatch Signing & Disapproval Authorization
+  const isRecommendedSigned = (slip: DispatchSlip): boolean => {
+    return Boolean(
+      slip.recommendedBy?.signatureDataUrl ||
+        slip.recommendedBy?.signedAt ||
+        slip.recommendedBy?.signedBy
+    );
   };
 
-  const handleApproveDispatchSlip = async (slip: DispatchSlip) => {
+  const getDispatchSigningPermissions = (
+    slip: DispatchSlip
+  ): {
+    canRecommend: boolean;
+    canApproveFinal: boolean;
+    canDisapprove: boolean;
+    reason?: string;
+  } => {
+    if (!currentUser) {
+      return {
+        canRecommend: false,
+        canApproveFinal: false,
+        canDisapprove: false,
+        reason: 'Authentication required',
+      };
+    }
+
+    if (currentUser.role === 'STANDARD' || (currentUser.role as string) === 'RANK_AND_FILE') {
+      return {
+        canRecommend: false,
+        canApproveFinal: false,
+        canDisapprove: false,
+        reason: 'Standard staff accounts are not authorized to sign dispatch slips.',
+      };
+    }
+
+    const recommendedDone = isRecommendedSigned(slip);
+    const isSuperOrAdmin = currentUser.role === 'SUPERADMIN' || currentUser.role === 'ADMIN';
+    const clusterRegions =
+      currentUser.role === 'CLUSTER_DIRECTOR'
+        ? getRegionsForCluster(resolveUserClusterCode(currentUser))
+        : [];
+    const isClusterDirectorForTask =
+      currentUser.role === 'CLUSTER_DIRECTOR' &&
+      (doesRegionMatch(task.region, currentUser.office) ||
+        clusterRegions.some((r) => doesRegionMatch(task.region, r)));
+
+    const isOddgDispatch =
+      slip.status === 'Pending ODDG FROO Approval' || slip.status === 'Pending ODDG Approval';
+    const isReuDispatch = slip.status === 'Pending REU Approval';
+
+    if (isOddgDispatch) {
+      const canActOnOddg = isSuperOrAdmin || currentUser.office === 'ODDG-FROO';
+      return {
+        canRecommend: canActOnOddg && !recommendedDone,
+        canApproveFinal: canActOnOddg && recommendedDone,
+        canDisapprove: canActOnOddg,
+        reason: !canActOnOddg
+          ? 'Requires ODDG-FROO EA / Deputy Director General (DDG-FROO) authority'
+          : !recommendedDone
+          ? 'Sequential signing: Recommending Approval must be signed first'
+          : undefined,
+      };
+    }
+
+    if (isReuDispatch) {
+      const isReuSupervisor =
+        currentUser.role === 'REGIONAL_SUPERVISOR' &&
+        (currentUser.position === 'REU - Area Supervisor' ||
+          doesRegionMatch(task.region, currentUser.office));
+
+      const canRec = (isReuSupervisor || isClusterDirectorForTask || isSuperOrAdmin) && !recommendedDone;
+      const canApp = (isClusterDirectorForTask || isSuperOrAdmin) && recommendedDone;
+      const canDis = isReuSupervisor || isClusterDirectorForTask || isSuperOrAdmin;
+
+      return {
+        canRecommend: canRec,
+        canApproveFinal: canApp,
+        canDisapprove: canDis,
+        reason: !recommendedDone
+          ? 'Awaiting Recommending Approval by REU - Area Supervisor'
+          : 'Awaiting Approved by signature from Cluster Director',
+      };
+    }
+
+    // Default: Pending RFO Approval (or legacy Pending Regional Supervisor Approval)
+    const isRegionalSupervisorForTask =
+      currentUser.role === 'REGIONAL_SUPERVISOR' &&
+      doesRegionMatch(task.region, currentUser.office);
+
+    const canRec =
+      (isRegionalSupervisorForTask || isClusterDirectorForTask || isSuperOrAdmin) &&
+      !recommendedDone;
+    const canApp = (isClusterDirectorForTask || isSuperOrAdmin) && recommendedDone;
+    const canDis = isRegionalSupervisorForTask || isClusterDirectorForTask || isSuperOrAdmin;
+
+    return {
+      canRecommend: canRec,
+      canApproveFinal: canApp,
+      canDisapprove: canDis,
+      reason: !recommendedDone
+        ? `Awaiting Recommending Approval by Regional Supervisor (${task.region})`
+        : 'Awaiting Approved by signature from Cluster Director',
+    };
+  };
+
+  const resolveOfficerPngSignature = (
+    designatedOfficerName: string,
+    designatedRolePosition?: string
+  ): string | undefined => {
+    const sigs = regionalConfig.signatures || [];
+    // 1. Try matching the designated signatory printed on the slip
+    const byDesignated = findSignatureForOfficer(sigs, {
+      officerName: designatedOfficerName,
+      position: designatedRolePosition,
+      office: task.region,
+    });
+    if (byDesignated?.signatureDataUrl) return byDesignated.signatureDataUrl;
+
+    // 2. Fallback to the current logged-in signing officer's registered signature
+    if (currentUser) {
+      const currentFullName = `${currentUser.firstName} ${
+        currentUser.middleInitial ? `${currentUser.middleInitial.replace(/\.*$/, '.')}` : ''
+      } ${currentUser.lastName}`
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toUpperCase();
+
+      const byCurrentUser = findSignatureForOfficer(sigs, {
+        userId: currentUser.id,
+        userEmail: currentUser.email,
+        officerName: currentFullName,
+        position: currentUser.position,
+        office: currentUser.office,
+      });
+      if (byCurrentUser?.signatureDataUrl) return byCurrentUser.signatureDataUrl;
+    }
+
+    return undefined;
+  };
+
+  // Stage 1: Recommending Approval Handler
+  const handleRecommendDispatchSlip = async (slip: DispatchSlip) => {
+    const designatedName = slip.recommendedBy?.name || actorName.toUpperCase();
+    const designatedTitle =
+      slip.recommendedBy?.title ||
+      (currentUser ? `${currentUser.position}, ${currentUser.office}` : 'Regional Supervisor');
+
+    const signatureDataUrl =
+      resolveOfficerPngSignature(designatedName, currentUser?.position) ||
+      slip.recommendedBy?.signatureDataUrl;
+
     try {
-      await api.approveDispatch(slip.id);
+      await api.approveDispatch(slip.id, {
+        stage: 'recommend',
+        signatureDataUrl,
+      });
     } catch {
       // Fallback to local state when local MySQL container is offline
     }
 
-    // Preserve existing designated approvedBy name and position regardless of who approves
-    const designatedName = slip.approvedBy?.name ?? '';
-    const designatedTitle = slip.approvedBy?.title ?? '';
+    const nowIso = new Date().toISOString();
+    const actorDisplayName = currentUser
+      ? `${currentUser.firstName} ${currentUser.lastName}`
+      : 'Authorized Supervisor';
 
-    const actorDisplayName = currentUser ? `${currentUser.firstName} ${currentUser.lastName}` : 'Authorized Official';
+    const updatedSlip: DispatchSlip = {
+      ...slip,
+      recommendedBy: {
+        name: designatedName,
+        title: designatedTitle,
+        signatureDataUrl,
+        signedBy: currentUser?.email || actorDisplayName,
+        signedAt: nowIso,
+      },
+    };
+
+    const updatedSlips = (task.dispatchSlips || []).map((s) =>
+      s.id === slip.id ? updatedSlip : s
+    );
+
+    const newActivity: ActivityItem = {
+      id: `act-${Date.now()}`,
+      action: `Dispatch Slip ${slip.ctrlNo} RECOMMENDING APPROVAL signed by ${actorDisplayName}.`,
+      actor: actorDisplayName,
+      actorOffice: actorOffice,
+      date: formatDateTime(new Date()),
+      notes: `Recommending signatory: ${designatedName} (${designatedTitle}). Now awaiting final Approved by signature.`,
+    };
+
+    const updatedTask: Task = {
+      ...task,
+      dispatchSlips: updatedSlips,
+      activityHistory: [newActivity, ...(task.activityHistory || [])],
+    };
+
+    onUpdateTask(updatedTask);
+
+    if (currentUser) {
+      logSystemAction(
+        'DISPATCH_APPROVED',
+        currentUser,
+        `Signed Recommending Approval on dispatch slip ${slip.ctrlNo} for task "${task.taskTitle}".`,
+        { targetEntityId: slip.ctrlNo, targetEntityName: slip.establishments[0] }
+      );
+    }
+  };
+
+  // Stage 2: Final Approval ("Approved by") Handler
+  const handleApproveDispatchSlip = async (slip: DispatchSlip) => {
+    const designatedName = slip.approvedBy?.name || actorName.toUpperCase();
+    const designatedTitle =
+      slip.approvedBy?.title ||
+      (currentUser ? `${currentUser.position}, ${currentUser.office}` : 'Cluster Director');
+
+    const signatureDataUrl =
+      resolveOfficerPngSignature(designatedName, currentUser?.position) ||
+      slip.approvedBy?.signatureDataUrl;
+
+    try {
+      await api.approveDispatch(slip.id, {
+        stage: 'approve',
+        signatureDataUrl,
+      });
+    } catch {
+      // Fallback to local state when local MySQL container is offline
+    }
+
+    const nowIso = new Date().toISOString();
+    const actorDisplayName = currentUser
+      ? `${currentUser.firstName} ${currentUser.lastName}`
+      : 'Authorized Official';
     const actorPosition = currentUser ? currentUser.position : 'Officer';
 
     const updatedSlip: DispatchSlip = {
@@ -707,8 +881,9 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
       approvedBy: {
         name: designatedName,
         title: designatedTitle,
+        signatureDataUrl,
         signedBy: currentUser?.email || 'ODDG-FROO',
-        // Note: signatureDate removed per official dispatch formatting requirements
+        signedAt: nowIso,
       },
     };
 
@@ -753,7 +928,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
 
     const updatedSlip: DispatchSlip = {
       ...slip,
-      status: 'Rejected',
+      status: 'Disapproved',
       rejectionReason: reason,
     };
 
@@ -761,7 +936,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
 
     const newActivity: ActivityItem = {
       id: `act-${Date.now()}`,
-      action: `Dispatch Slip ${slip.ctrlNo} REJECTED.`,
+      action: `Dispatch Slip ${slip.ctrlNo} DISAPPROVED.`,
       actor: actorName,
       actorOffice: actorOffice,
       date: formatDateTime(new Date()),
@@ -782,7 +957,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
       logSystemAction(
         'DISPATCH_REJECTED',
         currentUser,
-        `Rejected dispatch slip ${slip.ctrlNo}. Reason: ${reason}`,
+        `Disapproved dispatch slip ${slip.ctrlNo}. Reason: ${reason}`,
         { targetEntityId: slip.ctrlNo }
       );
     }
@@ -1739,7 +1914,22 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
             <div className="space-y-3">
               {task.dispatchSlips && task.dispatchSlips.length > 0 ? (
                 task.dispatchSlips.map((slip) => {
-                  const { canApprove, reason } = canApproveSlip(slip);
+                  const recommendedSigned = isRecommendedSigned(slip);
+                  const {
+                    canRecommend,
+                    canApproveFinal,
+                    canDisapprove,
+                    reason,
+                  } = getDispatchSigningPermissions(slip);
+
+                  const displayStatusLabel =
+                    slip.status === 'Pending Regional Supervisor Approval'
+                      ? 'Pending RFO Approval'
+                      : slip.status === 'Pending ODDG Approval'
+                      ? 'Pending ODDG FROO Approval'
+                      : slip.status === 'Rejected'
+                      ? 'Disapproved'
+                      : slip.status;
 
                   return (
                     <div
@@ -1756,21 +1946,26 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                               className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                                 slip.status === 'Approved'
                                   ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                                  : slip.status === 'Pending Regional Supervisor Approval'
+                                  : slip.status === 'Pending RFO Approval' ||
+                                    slip.status === 'Pending Regional Supervisor Approval'
                                   ? 'bg-amber-100 text-amber-900 border-amber-300'
-                                  : slip.status === 'Pending ODDG Approval'
+                                  : slip.status === 'Pending REU Approval'
+                                  ? 'bg-teal-100 text-teal-900 border-teal-300'
+                                  : slip.status === 'Pending ODDG FROO Approval' ||
+                                    slip.status === 'Pending ODDG Approval'
                                   ? 'bg-indigo-100 text-indigo-900 border-indigo-300'
-                                  : slip.status === 'Rejected'
+                                  : slip.status === 'Disapproved' || slip.status === 'Rejected'
                                   ? 'bg-rose-100 text-rose-900 border-rose-300'
                                   : 'bg-slate-100 text-slate-800 border-slate-300'
                               }`}
                             >
-                              {slip.status === 'Pending Regional Supervisor Approval'
-                                ? 'Pending RS / CD Approval (Standard Dispatch)'
-                                : slip.status === 'Pending ODDG Approval'
-                                ? 'Pending ODDG FROO Approval (RS and CD Dispatch)'
-                                : slip.status}
+                              {displayStatusLabel}
                             </span>
+                            {slip.status.includes('Pending') && recommendedSigned && (
+                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-[#056839] border border-emerald-200">
+                                Recommending Signed ✓
+                              </span>
+                            )}
                           </div>
                           <span className="text-[11px] text-slate-500 block mt-1">
                             Dispatch Date: <strong className="text-slate-800">{slip.dispatchDate}</strong>
@@ -1874,62 +2069,188 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                         </div>
                       </div>
 
-                      {/* APPROVAL ACTION BAR (Supervisor / ODDG) */}
+                      {/* Signatories Summary Row */}
+                      <div className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                        <div className="bg-slate-50/80 rounded-lg p-2 border border-slate-200/70">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              Recommended by:
+                            </span>
+                            {recommendedSigned && (
+                              <span className="text-[10px] font-bold text-[#056839]">Signed ✓</span>
+                            )}
+                          </div>
+                          <div className="font-bold text-slate-800 truncate mt-0.5">
+                            {slip.recommendedBy?.name || '—'}
+                          </div>
+                          <div className="text-[10px] text-slate-500 truncate">
+                            {slip.recommendedBy?.title || ''}
+                          </div>
+                        </div>
+
+                        <div className="bg-slate-50/80 rounded-lg p-2 border border-slate-200/70">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10px] font-semibold text-slate-500">
+                              Approved by:
+                            </span>
+                            {slip.status === 'Approved' && (
+                              <span className="text-[10px] font-bold text-[#056839]">Signed ✓</span>
+                            )}
+                          </div>
+                          <div className="font-bold text-slate-800 truncate mt-0.5">
+                            {slip.approvedBy?.name || '—'}
+                          </div>
+                          <div className="text-[10px] text-slate-500 truncate">
+                            {slip.approvedBy?.title || ''}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* TWO-STAGE SEQUENTIAL SIGNING BAR (Recommending Approval -> Approved by / Disapproved) */}
                       {slip.status.includes('Pending') && (
                         <div className="mt-2 pt-2 border-t border-slate-100 bg-slate-50 p-2.5 rounded-lg space-y-2">
-                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                             <div className="text-[11px] text-slate-600">
-                              <span className="font-semibold text-slate-800 block">Approval Routing:</span>
-                              {slip.status === 'Pending Regional Supervisor Approval' ? (
-                                <span>Awaiting Regional Supervisor of {task.region}</span>
+                              <span className="font-semibold text-slate-800 block">
+                                Sequential Dispatch Signing:
+                              </span>
+                              {!recommendedSigned ? (
+                                <span>
+                                  Step 1: Awaiting <strong>Recommending Approval</strong> (
+                                  {slip.recommendedBy?.name || 'Supervisor'})
+                                </span>
                               ) : (
-                                <span>Awaiting Deputy Director General (ODDG-FROO)</span>
+                                <span className="text-[#056839] font-medium">
+                                  Step 2: Recommended ✓ — Now awaiting <strong>Approved by</strong> (
+                                  {slip.approvedBy?.name || 'Approver'})
+                                </span>
                               )}
                             </div>
 
-                            {canApprove ? (
-                              <div className="flex items-center gap-1.5">
+                            {canRecommend || canApproveFinal || canDisapprove ? (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {/* 1. Recommending Approval Button */}
                                 <button
                                   type="button"
+                                  disabled={!canRecommend || recommendedSigned}
+                                  onClick={() =>
+                                    setConfirmingDispatchAction({
+                                      slipId: slip.id,
+                                      type: 'recommend',
+                                    })
+                                  }
+                                  title={
+                                    recommendedSigned
+                                      ? 'Recommending Approval has already been signed'
+                                      : canRecommend
+                                      ? 'Stamp Recommending Approval signature'
+                                      : 'Recommending Approval reserved for designated Supervisor / EA'
+                                  }
+                                  className={`px-2.5 py-1.5 text-[11px] font-bold rounded transition flex items-center gap-1 shadow-2xs ${
+                                    recommendedSigned
+                                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 cursor-default'
+                                      : canRecommend
+                                      ? 'bg-[#056839] hover:bg-[#04522d] text-white cursor-pointer'
+                                      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                                  }`}
+                                >
+                                  <Check className="w-3 h-3" />
+                                  <span>
+                                    {recommendedSigned
+                                      ? 'Recommended ✓'
+                                      : 'Recommending Approval'}
+                                  </span>
+                                </button>
+
+                                {/* 2. Approved by Button (Sequentially enabled after Recommending Approval) */}
+                                <button
+                                  type="button"
+                                  disabled={!recommendedSigned || !canApproveFinal}
                                   onClick={() =>
                                     setConfirmingDispatchAction({
                                       slipId: slip.id,
                                       type: 'approve',
                                     })
                                   }
-                                  className="px-2.5 py-1 text-[11px] font-bold text-white bg-[#056839] hover:bg-[#04522d] rounded transition flex items-center gap-1 cursor-pointer shadow-xs"
+                                  title={
+                                    !recommendedSigned
+                                      ? 'Recommending Approval must be signed first before Approved by'
+                                      : canApproveFinal
+                                      ? 'Stamp Approved by signature and finalize dispatch'
+                                      : 'Approved by reserved for Cluster Director or DDG-FROO'
+                                  }
+                                  className={`px-2.5 py-1.5 text-[11px] font-bold rounded transition flex items-center gap-1 shadow-2xs ${
+                                    recommendedSigned && canApproveFinal
+                                      ? 'bg-[#056839] hover:bg-[#04522d] text-white cursor-pointer'
+                                      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                                  }`}
                                 >
                                   <ThumbsUp className="w-3 h-3" />
-                                  <span>Approve</span>
+                                  <span>Approved by</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setRejectDispatchReason('');
-                                    setConfirmingDispatchAction({
-                                      slipId: slip.id,
-                                      type: 'reject',
-                                    });
-                                  }}
-                                  className="px-2.5 py-1 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded transition flex items-center gap-1 cursor-pointer"
-                                >
-                                  <ThumbsDown className="w-3 h-3" />
-                                  <span>Reject</span>
-                                </button>
+
+                                {/* 3. Disapproved Button */}
+                                {canDisapprove && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRejectDispatchReason('');
+                                      setConfirmingDispatchAction({
+                                        slipId: slip.id,
+                                        type: 'reject',
+                                      });
+                                    }}
+                                    className="px-2.5 py-1.5 text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded transition flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <ThumbsDown className="w-3 h-3" />
+                                    <span>Disapproved</span>
+                                  </button>
+                                )}
                               </div>
                             ) : (
                               <span className="text-[10px] text-slate-400 italic">
-                                {reason || 'Approval rights reserved to authorized supervisor'}
+                                {reason || 'Signing rights reserved to authorized supervisor / director'}
                               </span>
                             )}
                           </div>
 
-                          {/* Inline Confirmation for Approve Dispatch */}
+                          {/* Inline Confirmation for Stage 1: Recommending Approval */}
+                          {confirmingDispatchAction?.slipId === slip.id &&
+                            confirmingDispatchAction.type === 'recommend' && (
+                              <div className="bg-emerald-50 border border-emerald-200 rounded-md p-2.5 flex items-center justify-between gap-2 flex-wrap">
+                                <span className="text-[11px] font-semibold text-emerald-950">
+                                  Sign <strong>Recommending Approval</strong> and stamp transparent PNG signature above{' '}
+                                  <strong>{slip.recommendedBy?.name || actorName}</strong>?
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmingDispatchAction(null)}
+                                    className="px-2.5 py-1 text-[11px] font-semibold text-slate-700 bg-white border border-slate-300 rounded hover:bg-slate-100 cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setConfirmingDispatchAction(null);
+                                      handleRecommendDispatchSlip(slip);
+                                    }}
+                                    className="px-2.5 py-1 text-[11px] font-bold text-white bg-[#056839] hover:bg-[#04522d] rounded cursor-pointer"
+                                  >
+                                    Confirm &amp; Stamp Signature
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                          {/* Inline Confirmation for Stage 2: Approved by */}
                           {confirmingDispatchAction?.slipId === slip.id &&
                             confirmingDispatchAction.type === 'approve' && (
-                              <div className="bg-emerald-50 border border-emerald-200 rounded-md p-2 flex items-center justify-between gap-2 flex-wrap">
+                              <div className="bg-emerald-50 border border-emerald-200 rounded-md p-2.5 flex items-center justify-between gap-2 flex-wrap">
                                 <span className="text-[11px] font-semibold text-emerald-950">
-                                  Confirm official approval for Dispatch Slip {slip.ctrlNo}?
+                                  Sign <strong>Approved by</strong> and stamp transparent PNG signature above{' '}
+                                  <strong>{slip.approvedBy?.name || actorName}</strong> for Dispatch Slip {slip.ctrlNo}?
                                 </span>
                                 <div className="flex items-center gap-1.5">
                                   <button
@@ -1947,18 +2268,18 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                                     }}
                                     className="px-2.5 py-1 text-[11px] font-bold text-white bg-[#056839] hover:bg-[#04522d] rounded cursor-pointer"
                                   >
-                                    Confirm Approval
+                                    Confirm Final Approval
                                   </button>
                                 </div>
                               </div>
                             )}
 
-                          {/* Inline Confirmation & Reason Input for Reject Dispatch */}
+                          {/* Inline Confirmation & Reason Input for Disapproved Dispatch */}
                           {confirmingDispatchAction?.slipId === slip.id &&
                             confirmingDispatchAction.type === 'reject' && (
                               <div className="bg-rose-50 border border-rose-200 rounded-md p-2.5 space-y-2">
                                 <span className="text-[11px] font-semibold text-rose-950 block">
-                                  Enter reason for rejecting Dispatch Slip {slip.ctrlNo}:
+                                  Enter reason for disapproving Dispatch Slip {slip.ctrlNo}:
                                 </span>
                                 <input
                                   type="text"
@@ -1984,7 +2305,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                                     onClick={() => handleRejectDispatchSlip(slip, rejectDispatchReason)}
                                     className="px-2.5 py-1 text-[11px] font-bold text-white bg-rose-600 hover:bg-rose-700 rounded cursor-pointer disabled:opacity-50"
                                   >
-                                    Confirm Reject
+                                    Confirm Disapproved
                                   </button>
                                 </div>
                               </div>
@@ -2000,6 +2321,16 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                           </span>
                         </div>
                       )}
+
+                      {(slip.status === 'Disapproved' || slip.status === 'Rejected') &&
+                        slip.rejectionReason && (
+                          <div className="mt-1 text-[10.5px] text-rose-800 bg-rose-50/80 p-2 rounded border border-rose-200 flex items-center gap-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                            <span>
+                              Disapproved Reason: <strong>{slip.rejectionReason}</strong>
+                            </span>
+                          </div>
+                        )}
 
                       {/* Bottom Quick Button: Extract to PDF */}
                       <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
@@ -2150,6 +2481,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
         task={task}
         existingSlip={dispatchToEdit}
         allTasks={allTasks}
+        allStaffUsers={allStaffUsers}
         currentUser={currentUser}
       />
 

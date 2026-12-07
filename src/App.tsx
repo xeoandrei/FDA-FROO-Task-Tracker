@@ -840,6 +840,7 @@ export default function App() {
             <RegionalConfigModule
               currentUser={currentUser}
               allowedRegions={allowedRegions}
+              allStaffUsers={allStaffUsers}
               onShowToast={showToast}
             />
           ) : activeWorkspaceModule === 'FIS_DOCTRACK' ? (

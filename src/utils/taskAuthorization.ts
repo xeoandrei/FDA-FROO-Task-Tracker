@@ -3,6 +3,8 @@ import { UserAccount } from '../types/auth';
 import { FROO_CLUSTERS, getRegionsForCluster, resolveUserClusterCode } from '../data/clusters';
 import { FROO_OFFICES } from '../data/offices';
 
+export { resolveUserClusterCode };
+
 /**
  * Normalizes a single region or office token into canonical lowercase identifiers
  * so "Region NCR" matches "NCR", "Region CAR" matches "CAR", "Region 12" matches "Region 12 / BARMM", etc.

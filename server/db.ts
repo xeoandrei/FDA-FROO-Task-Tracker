@@ -585,23 +585,47 @@ function executeFallbackQuery(sql: string, params: any[] = []): [any[], any] {
     const found = fallbackStore.dispatch_slips.find((d) => d.id === id);
     return [found ? [found] : [], []];
   }
-  if (normalizedSql.startsWith('UPDATE dispatch_slips SET status = ?')) {
-    const nextStatus = params[0];
-    const approverId = params[1];
-    const id = params[2];
+  if (normalizedSql.startsWith('UPDATE dispatch_slips SET recommended_by_signature = ?')) {
+    const [sigUrl, signedBy, signedAt, id] = params;
     const found = fallbackStore.dispatch_slips.find((d) => d.id === id);
     if (found) {
-      found.status = nextStatus;
-      found.approved_by_user_id = approverId;
+      found.recommended_by_signature = sigUrl;
+      found.recommended_by_signed_by = signedBy;
+      found.recommended_by_signed_at = signedAt;
     }
     return [{ affectedRows: found ? 1 : 0 }, []] as any;
   }
-  if (normalizedSql.startsWith("UPDATE dispatch_slips SET status = 'Rejected'")) {
+  if (normalizedSql.startsWith('UPDATE dispatch_slips SET status = ?')) {
+    if (params.length >= 6) {
+      const [nextStatus, approverId, sigUrl, signedBy, approvedAt, id] = params;
+      const found = fallbackStore.dispatch_slips.find((d) => d.id === id);
+      if (found) {
+        found.status = nextStatus;
+        found.approved_by_user_id = approverId;
+        found.approved_by_signature = sigUrl;
+        found.approved_by_signed_by = signedBy;
+        found.approved_at = approvedAt;
+      }
+      return [{ affectedRows: found ? 1 : 0 }, []] as any;
+    } else {
+      const [nextStatus, approverId, id] = params;
+      const found = fallbackStore.dispatch_slips.find((d) => d.id === id);
+      if (found) {
+        found.status = nextStatus;
+        found.approved_by_user_id = approverId;
+      }
+      return [{ affectedRows: found ? 1 : 0 }, []] as any;
+    }
+  }
+  if (
+    normalizedSql.startsWith("UPDATE dispatch_slips SET status = 'Rejected'") ||
+    normalizedSql.startsWith("UPDATE dispatch_slips SET status = 'Disapproved'")
+  ) {
     const reason = params[0];
     const id = params[1];
     const found = fallbackStore.dispatch_slips.find((d) => d.id === id);
     if (found) {
-      found.status = 'Rejected';
+      found.status = 'Disapproved';
       found.rejection_reason = reason;
     }
     return [{ affectedRows: found ? 1 : 0 }, []] as any;

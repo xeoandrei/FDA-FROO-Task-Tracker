@@ -22,14 +22,19 @@ export function determineRole(email: string, office: string, position: UserPosit
   if (normEmail === SUPERADMIN_EMAIL) {
     return 'SUPERADMIN';
   }
-  // All accounts created with Office / Region ODDG-FROO will be Admin
-  if (office === 'ODDG-FROO') {
+  // All accounts created with Office / Region ODDG-FROO or top ODDG positions will be Admin
+  if (
+    office === 'ODDG-FROO' ||
+    position === 'Deputy Director General (DDG-FROO)' ||
+    position === 'ODDG FROO EA' ||
+    position === 'ODDG-FROO Staff'
+  ) {
     return 'ADMIN';
   }
   if (position === 'Cluster Director') {
     return 'CLUSTER_DIRECTOR';
   }
-  if (position === 'Regional Supervisor') {
+  if (position === 'Regional Supervisor' || position === 'REU - Area Supervisor') {
     return 'REGIONAL_SUPERVISOR';
   }
   const sysConfig = getStoredSystemConfig();

@@ -154,9 +154,14 @@ export async function runAutoSeed(): Promise<void> {
           vehicle_plate_number VARCHAR(50) NOT NULL DEFAULT 'AVANZA SAB 9141',
           recommended_by_name VARCHAR(150) NOT NULL,
           recommended_by_title VARCHAR(150) NOT NULL,
+          recommended_by_signature LONGTEXT NULL,
+          recommended_by_signed_by VARCHAR(150) NULL,
+          recommended_by_signed_at DATETIME NULL,
           approved_by_name VARCHAR(150) NOT NULL,
           approved_by_title VARCHAR(150) NOT NULL,
-          status ENUM('Draft', 'Pending Regional Supervisor Approval', 'Pending ODDG Approval', 'Approved', 'Rejected', 'Completed') NOT NULL DEFAULT 'Pending Regional Supervisor Approval',
+          approved_by_signature LONGTEXT NULL,
+          approved_by_signed_by VARCHAR(150) NULL,
+          status VARCHAR(80) NOT NULL DEFAULT 'Pending RFO Approval',
           rejection_reason TEXT NULL,
           created_by_user_id CHAR(36) NULL,
           approved_by_user_id CHAR(36) NULL,
@@ -385,8 +390,34 @@ export async function runAutoSeed(): Promise<void> {
       }
       try {
         await connection.query(`ALTER TABLE dispatch_slips MODIFY COLUMN dispatch_date VARCHAR(255) NOT NULL`);
+        await connection.query(`ALTER TABLE dispatch_slips MODIFY COLUMN status VARCHAR(80) NOT NULL DEFAULT 'Pending RFO Approval'`);
       } catch {
         // Ignore if already modified
+      }
+      try {
+        const [dispCols]: [any[], any] = await connection.query(
+          `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'dispatch_slips'`
+        );
+        const dispColSet = new Set(dispCols.map((c: any) => String(c.COLUMN_NAME || c.column_name || '')));
+        if (dispColSet.size > 0) {
+          if (!dispColSet.has('recommended_by_signature')) {
+            await connection.query(`ALTER TABLE dispatch_slips ADD COLUMN recommended_by_signature LONGTEXT NULL AFTER recommended_by_title`);
+          }
+          if (!dispColSet.has('recommended_by_signed_by')) {
+            await connection.query(`ALTER TABLE dispatch_slips ADD COLUMN recommended_by_signed_by VARCHAR(150) NULL AFTER recommended_by_signature`);
+          }
+          if (!dispColSet.has('recommended_by_signed_at')) {
+            await connection.query(`ALTER TABLE dispatch_slips ADD COLUMN recommended_by_signed_at DATETIME NULL AFTER recommended_by_signed_by`);
+          }
+          if (!dispColSet.has('approved_by_signature')) {
+            await connection.query(`ALTER TABLE dispatch_slips ADD COLUMN approved_by_signature LONGTEXT NULL AFTER approved_by_title`);
+          }
+          if (!dispColSet.has('approved_by_signed_by')) {
+            await connection.query(`ALTER TABLE dispatch_slips ADD COLUMN approved_by_signed_by VARCHAR(150) NULL AFTER approved_by_signature`);
+          }
+        }
+      } catch {
+        // Ignore if already present
       }
       try {
         const [destCols]: [any[], any] = await connection.query(

@@ -18,7 +18,8 @@ import {
   formatVehicleDispatchLabel,
   getRegionSortIndex,
 } from '../utils/regionalConfigStorage';
-import { doesRegionMatch } from '../utils/taskAuthorization';
+import { getStoredUsers } from '../utils/authStorage';
+import { doesRegionMatch, resolveUserClusterCode } from '../utils/taskAuthorization';
 import { getClusterForRegion } from '../data/clusters';
 
 interface CreateDispatchModalProps {
@@ -28,7 +29,16 @@ interface CreateDispatchModalProps {
   task: Task;
   existingSlip?: DispatchSlip | null;
   allTasks?: Task[];
+  allStaffUsers?: UserAccount[];
   currentUser?: UserAccount | null;
+}
+
+function formatStaffOfficialName(user: UserAccount): string {
+  const first = (user.firstName || '').trim();
+  const miRaw = (user.middleInitial || '').trim();
+  const mi = miRaw ? (miRaw.endsWith('.') ? miRaw : `${miRaw}.`) : '';
+  const last = (user.lastName || '').trim();
+  return [first, mi, last].filter(Boolean).join(' ');
 }
 
 interface TargetDateRange {
@@ -200,9 +210,14 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
   task,
   existingSlip,
   allTasks = [],
+  allStaffUsers,
   currentUser,
 }) => {
   const taskRegistry = allTasks && allTasks.length > 0 ? allTasks : getStoredTasks();
+  const staffRegistry = useMemo(
+    () => (allStaffUsers && allStaffUsers.length > 0 ? allStaffUsers : getStoredUsers()),
+    [allStaffUsers]
+  );
   const defaultTaskIsoDate =
     task.scheduledDate && /^\d{4}-\d{2}-\d{2}$/.test(task.scheduledDate)
       ? task.scheduledDate
@@ -338,40 +353,202 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
   const [driver, setDriver] = useState(defaultDriverOption);
   const [vehiclePlateNumber, setVehiclePlateNumber] = useState(defaultVehicleOption);
 
+  // Normalize legacy status strings to the new official status labels
+  const normalizePendingStatus = (rawStatus?: DispatchStatus): DispatchStatus => {
+    if (rawStatus === 'Pending REU Approval') return 'Pending REU Approval';
+    if (
+      rawStatus === 'Pending ODDG FROO Approval' ||
+      rawStatus === 'Pending ODDG Approval'
+    ) {
+      return 'Pending ODDG FROO Approval';
+    }
+    if (
+      rawStatus === 'Pending RFO Approval' ||
+      rawStatus === 'Pending Regional Supervisor Approval'
+    ) {
+      return 'Pending RFO Approval';
+    }
+    return 'Pending RFO Approval';
+  };
+
   // Status computation based on user role and hierarchy
   const determineInitialStatus = (): DispatchStatus => {
-    if (
-      existingSlip?.status === 'Pending Regional Supervisor Approval' ||
-      existingSlip?.status === 'Pending ODDG Approval'
-    ) {
-      return existingSlip.status;
+    if (existingSlip?.status) {
+      return normalizePendingStatus(existingSlip.status);
     }
-    if (!currentUser) return 'Pending Regional Supervisor Approval';
+    if (!currentUser) return 'Pending RFO Approval';
     if (
       currentUser.role === 'CLUSTER_DIRECTOR' ||
       currentUser.role === 'REGIONAL_SUPERVISOR' ||
       currentUser.role === 'ADMIN' ||
       currentUser.role === 'SUPERADMIN'
     ) {
-      return 'Pending ODDG Approval';
+      return 'Pending ODDG FROO Approval';
     }
-    return 'Pending Regional Supervisor Approval';
+    return 'Pending RFO Approval';
   };
 
+  // Auto-resolve Recommended By and Approved By names & positions from registered staff accounts
   const getSignatoryDefaultsForStatus = (targetStatus: DispatchStatus) => {
-    if (targetStatus === 'Pending ODDG Approval') {
+    const activeAccounts = staffRegistry.filter((u) => u.status !== 'deactivated');
+    const signaturesList = regionalConfig.signatures || [];
+    const cluster = getClusterForRegion(task.region) || activeCluster;
+
+    // Resolve Cluster Director covering task.region
+    const resolveClusterDirector = () => {
+      const cdUser = activeAccounts.find((u) => {
+        const isCd =
+          u.position.trim().toLowerCase() === 'cluster director' ||
+          u.role === 'CLUSTER_DIRECTOR';
+        if (!isCd) return false;
+        if (cluster && resolveUserClusterCode(u) === cluster.code) return true;
+        if (doesRegionMatch(u.office, task.region)) return true;
+        if (cluster && cluster.regions.some((r) => doesRegionMatch(u.office, r))) return true;
+        return false;
+      });
+      if (cdUser) {
+        return {
+          name: formatStaffOfficialName(cdUser),
+          title: cluster
+            ? `${cdUser.position}, ${cluster.name}`
+            : `${cdUser.position}, ${cdUser.office}`,
+        };
+      }
+
+      const cdSig = signaturesList.find(
+        (s) =>
+          s.position.trim().toLowerCase() === 'cluster director' &&
+          ((cluster &&
+            (s.office.toLowerCase().includes(cluster.name.toLowerCase()) ||
+              cluster.regions.some((r) => doesRegionMatch(s.office, r)))) ||
+            doesRegionMatch(s.office, task.region))
+      );
+      if (cdSig) {
+        return {
+          name: cdSig.officerName,
+          title: cluster ? `Cluster Director, ${cluster.name}` : `${cdSig.position}, ${cdSig.office}`,
+        };
+      }
+
       return {
-        recommendedByName: 'JON JOSEPH H. MEDRANO',
-        recommendedByTitle: 'Executive Assistant III, ODDG-FROO',
-        approvedByName: 'ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV',
-        approvedByTitle: 'Deputy Director General - Field Regulatory Operations Office',
+        name: '',
+        title: cluster ? `Cluster Director, ${cluster.name}` : 'Cluster Director',
+      };
+    };
+
+    if (
+      targetStatus === 'Pending ODDG FROO Approval' ||
+      targetStatus === 'Pending ODDG Approval'
+    ) {
+      const eaUser = activeAccounts.find(
+        (u) => u.position.trim().toLowerCase() === 'oddg froo ea'
+      );
+      const eaSig = signaturesList.find(
+        (s) => s.position.trim().toLowerCase() === 'oddg froo ea'
+      );
+
+      const ddgUser = activeAccounts.find(
+        (u) =>
+          u.position.trim().toLowerCase() === 'deputy director general (ddg-froo)' ||
+          u.position.trim().toLowerCase().includes('ddg-froo')
+      );
+      const ddgSig = signaturesList.find(
+        (s) =>
+          s.position.trim().toLowerCase() === 'deputy director general (ddg-froo)' ||
+          s.position.trim().toLowerCase().includes('ddg-froo')
+      );
+
+      return {
+        recommendedByName: eaUser
+          ? formatStaffOfficialName(eaUser)
+          : eaSig
+          ? eaSig.officerName
+          : 'JON JOSEPH H. MEDRANO',
+        recommendedByTitle: eaUser
+          ? `${eaUser.position}, ${eaUser.office || 'ODDG-FROO'}`
+          : eaSig
+          ? `${eaSig.position}, ${eaSig.office || 'ODDG-FROO'}`
+          : 'Executive Assistant III, ODDG-FROO',
+        approvedByName: ddgUser
+          ? formatStaffOfficialName(ddgUser)
+          : ddgSig
+          ? ddgSig.officerName
+          : 'ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV',
+        approvedByTitle: ddgUser
+          ? `${ddgUser.position}, ${ddgUser.office || 'ODDG-FROO'}`
+          : 'Deputy Director General - Field Regulatory Operations Office',
       };
     }
+
+    if (targetStatus === 'Pending REU Approval') {
+      const reuUser =
+        activeAccounts.find(
+          (u) =>
+            u.position.trim().toLowerCase() === 'reu - area supervisor' &&
+            doesRegionMatch(u.office, task.region)
+        ) ||
+        activeAccounts.find(
+          (u) =>
+            u.position.trim().toLowerCase() === 'reu - area supervisor' &&
+            cluster &&
+            cluster.regions.some((r) => doesRegionMatch(u.office, r))
+        );
+
+      const reuSig = signaturesList.find(
+        (s) =>
+          s.position.trim().toLowerCase() === 'reu - area supervisor' &&
+          (doesRegionMatch(s.office, task.region) ||
+            (cluster && cluster.regions.some((r) => doesRegionMatch(s.office, r))))
+      );
+
+      const cdInfo = resolveClusterDirector();
+
+      return {
+        recommendedByName: reuUser
+          ? formatStaffOfficialName(reuUser)
+          : reuSig
+          ? reuSig.officerName
+          : '',
+        recommendedByTitle: reuUser
+          ? `${reuUser.position}, ${reuUser.office || task.region}`
+          : reuSig
+          ? `${reuSig.position}, ${reuSig.office || task.region}`
+          : `REU - Area Supervisor, ${task.region}`,
+        approvedByName: cdInfo.name,
+        approvedByTitle: cdInfo.title,
+      };
+    }
+
+    // Default: Pending RFO Approval (Recommended by Regional Supervisor of task.region, Approved by Cluster Director covering task.region)
+    const rsUser = activeAccounts.find(
+      (u) =>
+        (u.position.trim().toLowerCase() === 'regional supervisor' ||
+          (u.role === 'REGIONAL_SUPERVISOR' &&
+            u.position.trim().toLowerCase() !== 'reu - area supervisor')) &&
+        doesRegionMatch(u.office, task.region)
+    );
+
+    const rsSig = signaturesList.find(
+      (s) =>
+        s.position.trim().toLowerCase() === 'regional supervisor' &&
+        doesRegionMatch(s.office, task.region)
+    );
+
+    const cdInfo = resolveClusterDirector();
+
     return {
-      recommendedByName: '',
-      recommendedByTitle: '',
-      approvedByName: '',
-      approvedByTitle: '',
+      recommendedByName: rsUser
+        ? formatStaffOfficialName(rsUser)
+        : rsSig
+        ? rsSig.officerName
+        : '',
+      recommendedByTitle: rsUser
+        ? `${rsUser.position}, ${rsUser.office || task.region}`
+        : rsSig
+        ? `${rsSig.position}, ${rsSig.office || task.region}`
+        : `Regional Supervisor, ${task.region}`,
+      approvedByName: cdInfo.name,
+      approvedByTitle: cdInfo.title,
     };
   };
 
@@ -380,16 +557,16 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
 
   const [status, setStatus] = useState<DispatchStatus>(initialStatus);
   const [recommendedByName, setRecommendedByName] = useState(
-    existingSlip ? existingSlip.recommendedBy.name : initialSignatories.recommendedByName
+    existingSlip?.recommendedBy?.name || initialSignatories.recommendedByName
   );
   const [recommendedByTitle, setRecommendedByTitle] = useState(
-    existingSlip ? existingSlip.recommendedBy.title : initialSignatories.recommendedByTitle
+    existingSlip?.recommendedBy?.title || initialSignatories.recommendedByTitle
   );
   const [approvedByName, setApprovedByName] = useState(
-    existingSlip ? existingSlip.approvedBy.name : initialSignatories.approvedByName
+    existingSlip?.approvedBy?.name || initialSignatories.approvedByName
   );
   const [approvedByTitle, setApprovedByTitle] = useState(
-    existingSlip ? existingSlip.approvedBy.title : initialSignatories.approvedByTitle
+    existingSlip?.approvedBy?.title || initialSignatories.approvedByTitle
   );
 
   const handleStatusChange = (nextStatus: DispatchStatus) => {
@@ -434,15 +611,13 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
       setTeamMembers(existingSlip.teamMembers || 'NONE');
       setDriver(existingSlip.driver || '');
       setVehiclePlateNumber(existingSlip.vehiclePlateNumber || '');
-      const resolvedStatus =
-        existingSlip.status === 'Pending ODDG Approval'
-          ? 'Pending ODDG Approval'
-          : 'Pending Regional Supervisor Approval';
+      const resolvedStatus = normalizePendingStatus(existingSlip.status);
+      const fallbackSignatories = getSignatoryDefaultsForStatus(resolvedStatus);
       setStatus(resolvedStatus);
-      setRecommendedByName(existingSlip.recommendedBy.name);
-      setRecommendedByTitle(existingSlip.recommendedBy.title);
-      setApprovedByName(existingSlip.approvedBy.name);
-      setApprovedByTitle(existingSlip.approvedBy.title);
+      setRecommendedByName(existingSlip.recommendedBy.name || fallbackSignatories.recommendedByName);
+      setRecommendedByTitle(existingSlip.recommendedBy.title || fallbackSignatories.recommendedByTitle);
+      setApprovedByName(existingSlip.approvedBy.name || fallbackSignatories.approvedByName);
+      setApprovedByTitle(existingSlip.approvedBy.title || fallbackSignatories.approvedByTitle);
     } else if (isOpen) {
       const defStatus = determineInitialStatus();
       const defSignatories = getSignatoryDefaultsForStatus(defStatus);
@@ -452,7 +627,7 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
       setApprovedByName(defSignatories.approvedByName);
       setApprovedByTitle(defSignatories.approvedByTitle);
     }
-  }, [existingSlip, isOpen]);
+  }, [existingSlip, isOpen, staffRegistry]);
 
   if (!isOpen) return null;
 
@@ -532,11 +707,18 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
       recommendedBy: {
         name: recommendedByName.trim(),
         title: recommendedByTitle.trim(),
+        signatureDataUrl: existingSlip?.recommendedBy?.signatureDataUrl,
+        signedBy: existingSlip?.recommendedBy?.signedBy,
+        signedAt: existingSlip?.recommendedBy?.signedAt,
       },
       approvedBy: {
         name: approvedByName.trim(),
         title: approvedByTitle.trim(),
-        signedBy: status === 'Approved' ? (currentUser ? currentUser.email : 'ODDG-FROO') : undefined,
+        signatureDataUrl: existingSlip?.approvedBy?.signatureDataUrl,
+        signedBy:
+          existingSlip?.approvedBy?.signedBy ||
+          (status === 'Approved' ? (currentUser ? currentUser.email : 'ODDG-FROO') : undefined),
+        signedAt: existingSlip?.approvedBy?.signedAt,
       },
       status,
       createdAt: existingSlip?.createdAt || new Date().toISOString().split('T')[0],
@@ -582,8 +764,8 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
             <div className="text-[11.5px] text-emerald-950 leading-snug">
               Official FROO Dispatch Slip format. Control numbers are auto-generated based on the dispatch region, calendar year, and sequential mission count.
               <span className="block mt-1 font-semibold text-emerald-800">
-                • Standard staff slips require Regional Supervisor approval.
-                <br />• Supervisor & Cluster Director slips require ODDG-FROO approval.
+                • Pending RFO / REU Approval auto-populates the Regional or REU Supervisor (Recommended by) and Cluster Director (Approved by).
+                <br />• Pending ODDG FROO Approval auto-populates ODDG FROO EA (Recommended by) and DDG-FROO (Approved by).
               </span>
             </div>
           </div>
@@ -943,7 +1125,7 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
           {/* Approval Routing Hierarchy */}
           <div className="border-t border-slate-200 pt-4">
             <label className="block text-xs font-semibold text-slate-800 mb-2">
-              Dispatch Routing & Approval Status
+              Dispatch Routing &amp; Approval Status
             </label>
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-3">
               <div>
@@ -953,51 +1135,62 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
                 <select
                   value={status}
                   onChange={(e) => handleStatusChange(e.target.value as DispatchStatus)}
-                  className="w-full text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-[#056839] font-medium"
+                  className="w-full text-xs bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-[#056839] font-semibold text-slate-800"
                 >
-                  <option value="Pending Regional Supervisor Approval">
-                    Pending RS / CD Approval (Standard Dispatch)
-                  </option>
-                  <option value="Pending ODDG Approval">
-                    Pending ODDG FROO Approval (RS and CD Dispatch)
-                  </option>
+                  <option value="Pending RFO Approval">Pending RFO Approval</option>
+                  <option value="Pending REU Approval">Pending REU Approval</option>
+                  <option value="Pending ODDG FROO Approval">Pending ODDG FROO Approval</option>
                 </select>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div>
-                  <span className="text-[11px] font-semibold text-slate-600 block">Recommended By:</span>
+                  <span className="text-[11px] font-semibold text-slate-600 block">
+                    Recommended By (Auto-Resolved from Account):
+                  </span>
                   <input
                     type="text"
                     value={recommendedByName}
-                    onChange={(e) => setRecommendedByName(e.target.value)}
-                    placeholder={status === 'Pending Regional Supervisor Approval' ? 'Leave blank or enter signatory name' : 'JON JOSEPH H. MEDRANO'}
-                    className="w-full text-[11px] border border-slate-300 rounded px-2 py-1 mt-0.5 bg-white"
+                    onChange={(e) => setRecommendedByName(e.target.value.toUpperCase())}
+                    placeholder={
+                      status === 'Pending REU Approval'
+                        ? `REU - Area Supervisor (${task.region})`
+                        : status === 'Pending RFO Approval'
+                        ? `Regional Supervisor (${task.region})`
+                        : 'JON JOSEPH H. MEDRANO'
+                    }
+                    className="w-full text-[11px] font-semibold uppercase border border-slate-300 rounded px-2 py-1 mt-0.5 bg-white"
                   />
                   <input
                     type="text"
                     value={recommendedByTitle}
                     onChange={(e) => setRecommendedByTitle(e.target.value)}
-                    placeholder={status === 'Pending Regional Supervisor Approval' ? 'Leave blank or enter position/title' : 'Executive Assistant III, ODDG-FROO'}
-                    className="w-full text-[10px] text-slate-500 border border-slate-200 rounded px-2 py-1 mt-1 bg-white"
+                    placeholder="Signatory Position & Office"
+                    className="w-full text-[10px] text-slate-600 border border-slate-200 rounded px-2 py-1 mt-1 bg-white"
                   />
                 </div>
 
                 <div>
-                  <span className="text-[11px] font-semibold text-slate-600 block">Approved By:</span>
+                  <span className="text-[11px] font-semibold text-slate-600 block">
+                    Approved By (Auto-Resolved from Account):
+                  </span>
                   <input
                     type="text"
                     value={approvedByName}
-                    onChange={(e) => setApprovedByName(e.target.value)}
-                    placeholder={status === 'Pending Regional Supervisor Approval' ? 'Leave blank or enter approver name' : 'ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV'}
-                    className="w-full text-[11px] border border-slate-300 rounded px-2 py-1 mt-0.5 bg-white"
+                    onChange={(e) => setApprovedByName(e.target.value.toUpperCase())}
+                    placeholder={
+                      status === 'Pending ODDG FROO Approval'
+                        ? 'ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV'
+                        : `Cluster Director (${activeCluster?.name || task.region})`
+                    }
+                    className="w-full text-[11px] font-semibold uppercase border border-slate-300 rounded px-2 py-1 mt-0.5 bg-white"
                   />
                   <input
                     type="text"
                     value={approvedByTitle}
                     onChange={(e) => setApprovedByTitle(e.target.value)}
-                    placeholder={status === 'Pending Regional Supervisor Approval' ? 'Leave blank or enter position/title' : 'Deputy Director General - Field Regulatory Operations Office'}
-                    className="w-full text-[10px] text-slate-500 border border-slate-200 rounded px-2 py-1 mt-1 bg-white"
+                    placeholder="Approver Position & Office"
+                    className="w-full text-[10px] text-slate-600 border border-slate-200 rounded px-2 py-1 mt-1 bg-white"
                   />
                 </div>
               </div>

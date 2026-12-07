@@ -27,7 +27,7 @@ import {
   logSystemAction,
   SUPERADMIN_EMAIL,
 } from '../utils/authStorage';
-import { useSystemConfig } from '../utils/systemConfigStorage';
+import { useSystemConfig, sortPositionsByRole } from '../utils/systemConfigStorage';
 import { api } from '../api/client';
 
 interface UserManagementModalProps {
@@ -79,7 +79,9 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [systemConfig] = useSystemConfig();
   const dynamicOffices = systemConfig.offices?.length ? systemConfig.offices : FROO_OFFICES;
-  const dynamicPositions = systemConfig.positions || [];
+  const dynamicPositions = sortPositionsByRole(
+    (systemConfig.positions || []).filter((p) => p.title.toLowerCase() !== 'it developer')
+  );
   const isSuperAdmin = currentUser.role === 'SUPERADMIN';
 
   const [confirmingUserAction, setConfirmingUserAction] = useState<{
@@ -310,8 +312,12 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
     if (newPosition === 'Cluster Director') {
       finalOffice = FROO_CLUSTERS[newCluster].name;
       finalCluster = newCluster;
-    } else if (newPosition === 'Deputy Director General (DDG-FROO)' || newPosition === 'ODDG-FROO Staff') {
-      finalOffice = 'ODDG-FROO';
+    } else if (
+      newPosition === 'Deputy Director General (DDG-FROO)' ||
+      newPosition === 'ODDG FROO EA' ||
+      newPosition === 'ODDG-FROO Staff'
+    ) {
+      finalOffice = newOffice || 'ODDG-FROO';
     }
 
     const assignedRole = determineRole(emailTrimmed, finalOffice, newPosition);
@@ -1249,7 +1255,17 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Position *</label>
                   <select
                     value={newPosition}
-                    onChange={(e) => setNewPosition(e.target.value as UserPosition)}
+                    onChange={(e) => {
+                      const nextPos = e.target.value as UserPosition;
+                      setNewPosition(nextPos);
+                      if (
+                        nextPos === 'Deputy Director General (DDG-FROO)' ||
+                        nextPos === 'ODDG FROO EA' ||
+                        nextPos === 'ODDG-FROO Staff'
+                      ) {
+                        setNewOffice('ODDG-FROO');
+                      }
+                    }}
                     className="w-full text-xs border border-slate-300 rounded px-2.5 py-1.5 focus:border-[#056839]"
                   >
                     {dynamicPositions.map((p) => (
@@ -1275,25 +1291,15 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                       ))}
                     </select>
                   </div>
-                ) : newPosition === 'Deputy Director General (DDG-FROO)' || newPosition === 'ODDG-FROO Staff' ? (
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Office</label>
-                    <input
-                      type="text"
-                      disabled
-                      value="ODDG-FROO (Admin Privileges Assigned)"
-                      className="w-full bg-slate-50 border border-slate-200 text-xs rounded px-2.5 py-1.5 text-emerald-800 font-semibold"
-                    />
-                  </div>
                 ) : (
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Regional Field Office *</label>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-0.5">Offices *</label>
                     <select
                       value={newOffice}
                       onChange={(e) => setNewOffice(e.target.value)}
                       className="w-full text-xs border border-slate-300 rounded px-2.5 py-1.5 focus:border-[#056839]"
                     >
-                      {dynamicOffices.filter((o) => o.code !== 'ODDG-FROO').map((o) => (
+                      {dynamicOffices.map((o) => (
                         <option key={o.id} value={o.code}>
                           {o.name}
                         </option>

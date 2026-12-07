@@ -49,7 +49,7 @@ router.post('/tasks/:taskId/dispatches', authenticateToken, async (req: Authenti
     }
 
     const dispatchId = `DSP-${Date.now()}`;
-    const initialStatus = status || 'Pending Regional Supervisor Approval';
+    const initialStatus = status || 'Pending RFO Approval';
     const validActorId = await resolveValidUserId(connection, user?.id);
 
     await connection.query(
@@ -76,10 +76,10 @@ router.post('/tasks/:taskId/dispatches', authenticateToken, async (req: Authenti
         teamMembers || '',
         driver || 'HANNIBAL C. ECOBEN',
         vehiclePlateNumber || 'AVANZA SAB 9141',
-        recommendedBy?.name !== undefined ? recommendedBy.name : (initialStatus === 'Pending ODDG Approval' ? 'JON JOSEPH H. MEDRANO' : ''),
-        recommendedBy?.title !== undefined ? recommendedBy.title : (initialStatus === 'Pending ODDG Approval' ? 'Executive Assistant III, ODDG-FROO' : ''),
-        approvedBy?.name !== undefined ? approvedBy.name : (initialStatus === 'Pending ODDG Approval' ? 'ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV' : ''),
-        approvedBy?.title !== undefined ? approvedBy.title : (initialStatus === 'Pending ODDG Approval' ? 'Deputy Director General - Field Regulatory Operations Office' : ''),
+        recommendedBy?.name !== undefined ? recommendedBy.name : (initialStatus.includes('ODDG') ? 'JON JOSEPH H. MEDRANO' : ''),
+        recommendedBy?.title !== undefined ? recommendedBy.title : (initialStatus.includes('ODDG') ? 'Executive Assistant III, ODDG-FROO' : ''),
+        approvedBy?.name !== undefined ? approvedBy.name : (initialStatus.includes('ODDG') ? 'ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV' : ''),
+        approvedBy?.title !== undefined ? approvedBy.title : (initialStatus.includes('ODDG') ? 'Deputy Director General - Field Regulatory Operations Office' : ''),
         initialStatus,
         validActorId,
       ]
@@ -156,22 +156,23 @@ router.post('/tasks/:taskId/dispatches', authenticateToken, async (req: Authenti
   }
 });
 
-// POST /api/dispatches/:id/approve - Approve dispatch slip
+// POST /api/dispatches/:id/approve - Two-stage signing (Stage 1: Recommending Approval, Stage 2: Approved by)
 router.post('/dispatches/:id/approve', authenticateToken, async (req: AuthenticatedRequest, res) => {
   const connection = await pool.getConnection();
   try {
     const { id } = req.params;
+    const { stage = 'approve', signatureDataUrl } = req.body || {};
     const user = req.user;
 
     if (!user) {
       return res.status(401).json({ error: 'Active session required' });
     }
 
-    // CRITICAL RBAC RULE: STANDARD and RANK_AND_FILE accounts cannot approve dispatch
+    // CRITICAL RBAC RULE: STANDARD and RANK_AND_FILE accounts cannot sign dispatch slips
     const userRole = (user.role || '').toUpperCase();
     if (userRole === 'STANDARD' || userRole === 'RANK_AND_FILE') {
       return res.status(403).json({
-        error: 'Standard officers are restricted from approving dispatch slips. Supervisor or Admin authority required.',
+        error: 'Standard officers are restricted from signing dispatch slips. Supervisor, Cluster Director, or Admin authority required.',
       });
     }
 
@@ -185,23 +186,64 @@ router.post('/dispatches/:id/approve', authenticateToken, async (req: Authentica
 
     const ds = rows[0];
     const validActorId = await resolveValidUserId(connection, user.id);
+    const signerName = `${user.firstName} ${user.lastName}`;
+    const nowIso = new Date().toISOString().slice(0, 19).replace('T', ' ');
 
-    // Determine next workflow status:
-    // Standard Dispatch (Pending Regional Supervisor Approval) -> Approved by RS / CD / Admin / Superadmin
-    // RS and CD Dispatch (Pending ODDG Approval) -> Approved by ODDG Admin / Superadmin
+    if (stage === 'recommend') {
+      await connection.query(
+        `UPDATE dispatch_slips
+         SET recommended_by_signature = ?,
+             recommended_by_signed_by = ?,
+             recommended_by_signed_at = ?
+         WHERE id = ?`,
+        [signatureDataUrl || null, user.email || signerName, nowIso, id]
+      );
+
+      await connection.query(
+        `INSERT INTO task_activity_logs (task_id, action, actor_name, actor_office, actor_user_id, notes)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          ds.task_id,
+          `Dispatch Slip Recommending Approval Signed: ${ds.ctrl_no}`,
+          signerName,
+          user.office,
+          validActorId,
+          `Recommending Approval signed by ${signerName} (${userRole}). Awaiting final approval.`,
+        ]
+      );
+
+      await connection.query(
+        `INSERT INTO system_audit_logs (event_type, user_id, user_email, user_role, description, target_entity_id, target_entity_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          'DISPATCH_APPROVED',
+          validActorId,
+          user.email,
+          user.role,
+          `Signed Recommending Approval for dispatch slip ${ds.ctrl_no} (Task ${ds.task_id}).`,
+          id,
+          ds.ctrl_no,
+        ]
+      );
+
+      await connection.commit();
+      return res.json({ success: true, id, stage: 'recommend', status: ds.status });
+    }
+
+    // Stage 2: Final Approval (Approved by)
     const nextStatus = 'Approved';
 
-    // CRITICAL RULE: In approval, do NOT change the signatory name and position!
-    // Keep ds.approved_by_name and ds.approved_by_title intact.
     await connection.query(
       `UPDATE dispatch_slips
        SET status = ?,
-           approved_by_user_id = ?
+           approved_by_user_id = ?,
+           approved_by_signature = ?,
+           approved_by_signed_by = ?,
+           approved_at = ?
        WHERE id = ?`,
-      [nextStatus, validActorId, id]
+      [nextStatus, validActorId, signatureDataUrl || null, user.email || signerName, nowIso, id]
     );
 
-    const approverName = `${user.firstName} ${user.lastName}`;
     // Task activity log
     await connection.query(
       `INSERT INTO task_activity_logs (task_id, action, actor_name, actor_office, actor_user_id, notes)
@@ -209,10 +251,10 @@ router.post('/dispatches/:id/approve', authenticateToken, async (req: Authentica
       [
         ds.task_id,
         `Dispatch Slip Approved: ${ds.ctrl_no}`,
-        approverName,
+        signerName,
         user.office,
         validActorId,
-        `Dispatch order approved by ${approverName} (${userRole}). Status updated to ${nextStatus}.`,
+        `Dispatch order approved by ${signerName} (${userRole}). Status updated to ${nextStatus}.`,
       ]
     );
 
@@ -233,7 +275,7 @@ router.post('/dispatches/:id/approve', authenticateToken, async (req: Authentica
 
     await connection.commit();
 
-    res.json({ success: true, id, status: nextStatus });
+    res.json({ success: true, id, stage: 'approve', status: nextStatus });
   } catch (error) {
     await connection.rollback();
     console.error('Approve dispatch error:', error);
@@ -243,7 +285,7 @@ router.post('/dispatches/:id/approve', authenticateToken, async (req: Authentica
   }
 });
 
-// POST /api/dispatches/:id/reject - Reject dispatch slip
+// POST /api/dispatches/:id/reject - Disapprove dispatch slip
 router.post('/dispatches/:id/reject', authenticateToken, async (req: AuthenticatedRequest, res) => {
   const connection = await pool.getConnection();
   try {
@@ -258,7 +300,7 @@ router.post('/dispatches/:id/reject', authenticateToken, async (req: Authenticat
     const userRole = (user.role || '').toUpperCase();
     if (userRole === 'STANDARD' || userRole === 'RANK_AND_FILE') {
       return res.status(403).json({
-        error: 'Standard officers are restricted from rejecting dispatch slips.',
+        error: 'Standard officers are restricted from disapproving dispatch slips.',
       });
     }
 
@@ -275,7 +317,7 @@ router.post('/dispatches/:id/reject', authenticateToken, async (req: Authenticat
 
     await connection.query(
       `UPDATE dispatch_slips
-       SET status = 'Rejected',
+       SET status = 'Disapproved',
            rejection_reason = ?
        WHERE id = ?`,
       [rejectionReason || 'Requires revision by inspectorate team.', id]
@@ -287,11 +329,11 @@ router.post('/dispatches/:id/reject', authenticateToken, async (req: Authenticat
        VALUES (?, ?, ?, ?, ?, ?)`,
       [
         ds.task_id,
-        `Dispatch Slip Rejected: ${ds.ctrl_no}`,
+        `Dispatch Slip Disapproved: ${ds.ctrl_no}`,
         reviewerName,
         user.office,
         validActorId,
-        `Dispatch slip rejected: ${rejectionReason || 'Requires revision'}.`,
+        `Dispatch slip disapproved: ${rejectionReason || 'Requires revision'}.`,
       ]
     );
 
@@ -303,7 +345,7 @@ router.post('/dispatches/:id/reject', authenticateToken, async (req: Authenticat
         validActorId,
         user.email,
         user.role,
-        `Rejected dispatch slip ${ds.ctrl_no} (Reason: ${rejectionReason || 'Requires revision'}).`,
+        `Disapproved dispatch slip ${ds.ctrl_no} (Reason: ${rejectionReason || 'Requires revision'}).`,
         id,
         ds.ctrl_no,
       ]
@@ -311,11 +353,11 @@ router.post('/dispatches/:id/reject', authenticateToken, async (req: Authenticat
 
     await connection.commit();
 
-    res.json({ success: true, id, status: 'Rejected' });
+    res.json({ success: true, id, status: 'Disapproved' });
   } catch (error) {
     await connection.rollback();
-    console.error('Reject dispatch error:', error);
-    res.status(500).json({ error: 'Failed to reject dispatch slip' });
+    console.error('Disapprove dispatch error:', error);
+    res.status(500).json({ error: 'Failed to disapprove dispatch slip' });
   } finally {
     connection.release();
   }

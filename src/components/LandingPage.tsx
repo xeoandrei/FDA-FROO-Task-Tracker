@@ -31,7 +31,7 @@ import {
   logSystemAction,
   SUPERADMIN_EMAIL,
 } from '../utils/authStorage';
-import { useSystemConfig, saveStoredSystemConfig } from '../utils/systemConfigStorage';
+import { useSystemConfig, saveStoredSystemConfig, sortPositionsByRole } from '../utils/systemConfigStorage';
 import { api, getSessionLogoutReason, setSessionLogoutReason } from '../api/client';
 
 interface LandingPageProps {
@@ -41,8 +41,10 @@ interface LandingPageProps {
 export const LandingPage: React.FC<LandingPageProps> = ({ onLoginSuccess }) => {
   const [systemConfig] = useSystemConfig();
   const dynamicOffices = systemConfig.offices?.length ? systemConfig.offices : FROO_OFFICES;
-  const selfRegistrationPositions = (systemConfig.positions || []).filter(
-    (p) => p.selfRegisterAllowed
+  const selfRegistrationPositions = sortPositionsByRole(
+    (systemConfig.positions || []).filter(
+      (p) => p.selfRegisterAllowed && p.title.toLowerCase() !== 'it developer'
+    )
   );
 
   useEffect(() => {
@@ -570,22 +572,22 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onLoginSuccess }) => {
                 </select>
               </div>
 
-              {/* Regional Office */}
+              {/* Offices */}
               <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1">Designated Regional Field Office *</label>
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">Offices *</label>
                 <select
                   value={regOffice}
                   onChange={(e) => setRegOffice(e.target.value)}
                   className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-[#056839]"
                 >
-                  {dynamicOffices.filter((o) => o.code !== 'ODDG-FROO').map((o) => (
-                    <option key={o.id} value={o.name}>
+                  {dynamicOffices.map((o) => (
+                    <option key={o.id} value={o.code === 'ODDG-FROO' ? 'ODDG-FROO' : o.name}>
                       {o.name}
                     </option>
                   ))}
                 </select>
                 <span className="text-[10px] text-slate-400 mt-0.5 block">
-                  Jurisdiction and cluster are automatically enforced based on regional assignment.
+                  Jurisdiction and cluster are automatically enforced based on office assignment.
                 </span>
               </div>
 

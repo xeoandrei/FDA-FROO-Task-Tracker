@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Building2,
   UserCheck,
@@ -11,6 +11,9 @@ import {
   AlertCircle,
   Search,
   Sliders,
+  PenTool,
+  Upload,
+  Sparkles,
 } from 'lucide-react';
 import { UserAccount } from '../types/auth';
 import { FROO_OFFICES } from '../data/offices';
@@ -21,28 +24,118 @@ import {
   RegionalConfigData,
   RegionalDriverItem,
   RegionalVehicleItem,
+  RegionalSignatureItem,
+  ELIGIBLE_SIGNATURE_POSITIONS,
   formatVehicleDispatchLabel,
   getRegionSortIndex,
 } from '../utils/regionalConfigStorage';
-import { doesRegionMatch } from '../utils/taskAuthorization';
-import { logSystemAction } from '../utils/authStorage';
+import { doesRegionMatch, resolveUserClusterCode } from '../utils/taskAuthorization';
+import { getClusterForRegion } from '../data/clusters';
+import { logSystemAction, getStoredUsers } from '../utils/authStorage';
 import { api } from '../api/client';
 
 interface RegionalConfigModuleProps {
   currentUser: UserAccount;
   allowedRegions: string[];
+  allStaffUsers?: UserAccount[];
   onShowToast: (msg: string) => void;
 }
 
-type RegionalConfigTabKey = 'DRIVERS' | 'VEHICLES';
+type RegionalConfigTabKey = 'DRIVERS' | 'VEHICLES' | 'SIGNATURES';
+
+function formatOfficialAccountName(user: Pick<UserAccount, 'firstName' | 'middleInitial' | 'lastName'>): string {
+  const first = (user.firstName || '').trim();
+  const mi = (user.middleInitial || '').trim();
+  const last = (user.lastName || '').trim();
+  const miFormatted = mi ? (mi.endsWith('.') ? ` ${mi}` : ` ${mi}.`) : '';
+  return `${first}${miFormatted} ${last}`.replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+/**
+ * Converts a PNG image data URL to have a clean transparent background by removing white/near-white pixels.
+ */
+async function processPngTransparency(
+  rawDataUrl: string,
+  removeWhiteBackground: boolean
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxWidth = 650;
+        const maxHeight = 240;
+        let width = img.width || 400;
+        let height = img.height || 150;
+
+        if (width > maxWidth || height > maxHeight) {
+          const ratio = Math.min(maxWidth / width, maxHeight / height);
+          width = Math.round(width * ratio);
+          height = Math.round(height * ratio);
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawDataUrl);
+          return;
+        }
+
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+
+        if (removeWhiteBackground) {
+          const imageData = ctx.getImageData(0, 0, width, height);
+          const data = imageData.data;
+
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const a = data[i + 3];
+
+            if (a === 0) continue;
+
+            // Near-white background threshold
+            const brightness = (r + g + b) / 3;
+            const maxChannelDiff = Math.max(Math.abs(r - g), Math.abs(g - b), Math.abs(r - b));
+
+            if (r > 238 && g > 238 && b > 238) {
+              data[i + 3] = 0;
+            } else if (brightness > 218 && maxChannelDiff < 22) {
+              // Feather light anti-aliased edges around ink strokes
+              const factor = Math.max(0, (240 - brightness) / 22);
+              data[i + 3] = Math.round(a * factor);
+            }
+          }
+
+          ctx.putImageData(imageData, 0, 0);
+        }
+
+        resolve(canvas.toDataURL('image/png'));
+      } catch (err) {
+        reject(err);
+      }
+    };
+    img.onerror = () => reject(new Error('Could not decode PNG image file.'));
+    img.src = rawDataUrl;
+  });
+}
 
 export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
   currentUser,
   allowedRegions,
+  allStaffUsers,
   onShowToast,
 }) => {
   const [systemConfig] = useSystemConfig();
   const [regionalConfig, setRegionalConfig] = useRegionalConfig();
+
+  const staffUsers = useMemo(
+    () => (allStaffUsers && allStaffUsers.length > 0 ? allStaffUsers : getStoredUsers()),
+    [allStaffUsers]
+  );
 
   const [activeTab, setActiveTab] = useState<RegionalConfigTabKey>('DRIVERS');
   const [searchQuery, setSearchQuery] = useState('');
@@ -104,6 +197,69 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
   const [editingDriver, setEditingDriver] = useState<RegionalDriverItem | null>(null);
   const [editingVehicle, setEditingVehicle] = useState<RegionalVehicleItem | null>(null);
 
+  // E-Signature Form States
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const currentOfficerFullName = useMemo(() => formatOfficialAccountName(currentUser), [currentUser]);
+  const [selectedSignatoryAccountId, setSelectedSignatoryAccountId] = useState<string>(() =>
+    currentUser.id
+  );
+  const [sigOfficerName, setSigOfficerName] = useState<string>(() => currentOfficerFullName);
+  const [sigPosition, setSigPosition] = useState<string>(() =>
+    ELIGIBLE_SIGNATURE_POSITIONS.includes(currentUser.position)
+      ? currentUser.position
+      : isClusterDirector
+      ? 'Cluster Director'
+      : isRegionalSupervisor
+      ? 'Regional Supervisor'
+      : 'Deputy Director General (DDG-FROO)'
+  );
+  const [sigOffice, setSigOffice] = useState<string>(() => currentUser.office || defaultAssignedRegion);
+  const [sigUserEmail, setSigUserEmail] = useState<string>(() => currentUser.email);
+  const [sigRawDataUrl, setSigRawDataUrl] = useState<string>('');
+  const [sigProcessedDataUrl, setSigProcessedDataUrl] = useState<string>('');
+  const [autoRemoveWhiteBg, setAutoRemoveWhiteBg] = useState<boolean>(true);
+  const [sigFileName, setSigFileName] = useState<string>('');
+
+  // Eligible Signatory Accounts from User Registry (for Admin dropdown selector)
+  const eligibleSignatoryAccounts = useMemo(() => {
+    return staffUsers
+      .filter((u) => {
+        if (u.status === 'deactivated') return false;
+        const pos = String(u.position || '').trim();
+        return (
+          ELIGIBLE_SIGNATURE_POSITIONS.some((ep) => ep.toLowerCase() === pos.toLowerCase()) ||
+          u.role === 'REGIONAL_SUPERVISOR' ||
+          u.role === 'CLUSTER_DIRECTOR' ||
+          u.role === 'ADMIN' ||
+          u.role === 'SUPERADMIN'
+        );
+      })
+      .sort((a, b) => {
+        const regDiff = getRegionSortIndex(a.office) - getRegionSortIndex(b.office);
+        if (regDiff !== 0) return regDiff;
+        return formatOfficialAccountName(a).localeCompare(formatOfficialAccountName(b));
+      });
+  }, [staffUsers]);
+
+  // Re-process signature PNG whenever raw image or autoRemoveWhiteBg changes
+  useEffect(() => {
+    if (!sigRawDataUrl) {
+      setSigProcessedDataUrl('');
+      return;
+    }
+    let cancelled = false;
+    processPngTransparency(sigRawDataUrl, autoRemoveWhiteBg)
+      .then((processed) => {
+        if (!cancelled) setSigProcessedDataUrl(processed);
+      })
+      .catch(() => {
+        if (!cancelled) setSigProcessedDataUrl(sigRawDataUrl);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sigRawDataUrl, autoRemoveWhiteBg]);
+
   // Sync default region when user or scope changes
   useEffect(() => {
     if (isRegionalSupervisor) {
@@ -125,13 +281,31 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
     }
   }, [isRegionalSupervisor, defaultAssignedRegion, selectedRegionScope, authorizedOffices, newDriverRegion]);
 
+  // Pre-load the user's existing signature if they already uploaded one
+  useEffect(() => {
+    if (!isGlobalAdmin) {
+      const ownExisting = (regionalConfig.signatures || []).find(
+        (s) =>
+          (s.userId && s.userId === currentUser.id) ||
+          (s.userEmail && s.userEmail.toLowerCase() === currentUser.email.toLowerCase()) ||
+          s.officerName.toLowerCase() === currentOfficerFullName.toLowerCase()
+      );
+      if (ownExisting && !sigRawDataUrl) {
+        setSigOfficerName(ownExisting.officerName);
+        setSigPosition(ownExisting.position);
+        setSigOffice(ownExisting.office);
+        setSigProcessedDataUrl(ownExisting.signatureDataUrl);
+      }
+    }
+  }, [regionalConfig.signatures, isGlobalAdmin, currentUser, currentOfficerFullName, sigRawDataUrl]);
+
   if (!isAuthorizedRole) {
     return (
       <div className="bg-white rounded-2xl border border-rose-200 p-8 text-center max-w-lg mx-auto my-12">
         <AlertCircle className="w-8 h-8 text-rose-600 mx-auto mb-2" />
         <h3 className="text-base font-bold text-slate-900">Supervisor or Admin Access Required</h3>
         <p className="text-xs text-slate-500 mt-1">
-          Only Regional Supervisors, Cluster Directors, and ODDG-FROO Administrators can view or modify Regional Configurations.
+          Only Regional Supervisors, REU Area Supervisors, Cluster Directors, and ODDG-FROO Administrators can view or modify Regional Configurations.
         </p>
       </div>
     );
@@ -139,6 +313,12 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
 
   const isRegionAuthorized = (regionCode: string): boolean => {
     if (isGlobalAdmin) return true;
+    if (isClusterDirector) {
+      const directorCluster = resolveUserClusterCode(currentUser);
+      const itemCluster = getClusterForRegion(regionCode)?.code;
+      if (directorCluster && itemCluster && directorCluster === itemCluster) return true;
+      if (regionCode.toLowerCase().includes('cluster')) return true;
+    }
     return authorizedOffices.some(
       (o) => doesRegionMatch(o.code, regionCode) || doesRegionMatch(o.name, regionCode)
     );
@@ -150,7 +330,16 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
     return doesRegionMatch(itemRegion, selectedRegionScope);
   };
 
-  // Filtered Drivers & Vehicles in the user's jurisdiction and active filter, sorted by canonical region order
+  const canManageSignatureItem = (item: RegionalSignatureItem): boolean => {
+    if (isGlobalAdmin) return true;
+    return (
+      (Boolean(item.userId) && item.userId === currentUser.id) ||
+      (Boolean(item.userEmail) && item.userEmail!.toLowerCase() === currentUser.email.toLowerCase()) ||
+      item.officerName.toLowerCase() === currentOfficerFullName.toLowerCase()
+    );
+  };
+
+  // Filtered Drivers, Vehicles & Signatures in the user's jurisdiction and active filter, sorted by canonical region order
   const visibleDrivers = useMemo(() => {
     return regionalConfig.drivers
       .filter((d) => {
@@ -189,6 +378,26 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
       });
   }, [regionalConfig.vehicles, selectedRegionScope, searchQuery, authorizedOffices]);
 
+  const visibleSignatures = useMemo(() => {
+    return (regionalConfig.signatures || [])
+      .filter((s) => {
+        const isOwn = canManageSignatureItem(s);
+        if (!isOwn && !matchesActiveScope(s.office)) return false;
+        if (!searchQuery.trim()) return true;
+        const q = searchQuery.toLowerCase().trim();
+        return (
+          s.officerName.toLowerCase().includes(q) ||
+          s.position.toLowerCase().includes(q) ||
+          s.office.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        const regDiff = getRegionSortIndex(a.office) - getRegionSortIndex(b.office);
+        if (regDiff !== 0) return regDiff;
+        return a.officerName.localeCompare(b.officerName);
+      });
+  }, [regionalConfig.signatures, selectedRegionScope, searchQuery, authorizedOffices]);
+
   // Total counts in authorized jurisdiction
   const totalAuthorizedDriversCount = useMemo(
     () => regionalConfig.drivers.filter((d) => isRegionAuthorized(d.region)).length,
@@ -198,6 +407,14 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
   const totalAuthorizedVehiclesCount = useMemo(
     () => regionalConfig.vehicles.filter((v) => isRegionAuthorized(v.region)).length,
     [regionalConfig.vehicles, authorizedOffices]
+  );
+
+  const totalAuthorizedSignaturesCount = useMemo(
+    () =>
+      (regionalConfig.signatures || []).filter(
+        (s) => canManageSignatureItem(s) || isRegionAuthorized(s.office)
+      ).length,
+    [regionalConfig.signatures, authorizedOffices]
   );
 
   const persistRegionalUpdate = async (
@@ -467,6 +684,171 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
     );
   };
 
+  // ==================== 3. E-SIGNATURES HANDLERS ====================
+  const handleSelectSignatoryAccount = (accountId: string) => {
+    setSelectedSignatoryAccountId(accountId);
+    if (accountId === 'CUSTOM_ENTRY') {
+      return;
+    }
+    const foundUser = staffUsers.find((u) => u.id === accountId);
+    if (foundUser) {
+      const formattedName = formatOfficialAccountName(foundUser);
+      setSigOfficerName(formattedName);
+      setSigPosition(foundUser.position);
+      setSigOffice(foundUser.office);
+      setSigUserEmail(foundUser.email);
+
+      // Load existing signature if present
+      const existingSig = (regionalConfig.signatures || []).find(
+        (s) =>
+          (s.userId && s.userId === foundUser.id) ||
+          (s.userEmail && s.userEmail.toLowerCase() === foundUser.email.toLowerCase()) ||
+          s.officerName.toLowerCase() === formattedName.toLowerCase()
+      );
+      if (existingSig) {
+        setSigRawDataUrl(existingSig.signatureDataUrl);
+        setSigProcessedDataUrl(existingSig.signatureDataUrl);
+      } else {
+        setSigRawDataUrl('');
+        setSigProcessedDataUrl('');
+      }
+    }
+  };
+
+  const handlePngFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setErrorBanner(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const isPng =
+      file.type === 'image/png' || file.name.toLowerCase().trim().endsWith('.png');
+    if (!isPng) {
+      setErrorBanner('Only .png signature files with no background are accepted.');
+      e.target.value = '';
+      return;
+    }
+
+    if (file.size > 4 * 1024 * 1024) {
+      setErrorBanner('Signature PNG file is too large (maximum 4 MB).');
+      e.target.value = '';
+      return;
+    }
+
+    setSigFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setSigRawDataUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveSignature = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetName = (isGlobalAdmin ? sigOfficerName : currentOfficerFullName).trim().toUpperCase();
+    const targetPosition = (isGlobalAdmin ? sigPosition : currentUser.position).trim();
+    const targetOffice = (isGlobalAdmin ? sigOffice : currentUser.office).trim();
+    const targetUserId = isGlobalAdmin
+      ? selectedSignatoryAccountId !== 'CUSTOM_ENTRY'
+        ? selectedSignatoryAccountId
+        : undefined
+      : currentUser.id;
+    const targetUserEmail = isGlobalAdmin
+      ? selectedSignatoryAccountId !== 'CUSTOM_ENTRY'
+        ? sigUserEmail
+        : undefined
+      : currentUser.email;
+
+    if (!targetName) {
+      setErrorBanner('Signatory Officer Full Name is required.');
+      return;
+    }
+
+    if (!sigProcessedDataUrl) {
+      setErrorBanner('Please upload a transparent .png signature file first.');
+      return;
+    }
+
+    const existingList = regionalConfig.signatures || [];
+    const existingIndex = existingList.findIndex(
+      (s) =>
+        (targetUserId && s.userId === targetUserId) ||
+        (targetUserEmail && s.userEmail?.toLowerCase() === targetUserEmail.toLowerCase()) ||
+        s.officerName.toLowerCase() === targetName.toLowerCase()
+    );
+
+    if (existingIndex !== -1 && !canManageSignatureItem(existingList[existingIndex])) {
+      setErrorBanner('You can only upload or update your own official signature.');
+      return;
+    }
+
+    const newSigItem: RegionalSignatureItem = {
+      id:
+        existingIndex !== -1
+          ? existingList[existingIndex].id
+          : `sig-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      userId: targetUserId,
+      userEmail: targetUserEmail,
+      officerName: targetName,
+      position: targetPosition,
+      office: targetOffice,
+      signatureDataUrl: sigProcessedDataUrl,
+      updatedAt: new Date().toISOString(),
+      updatedBy: `${currentUser.firstName} ${currentUser.lastName}`,
+    };
+
+    const nextSignatures =
+      existingIndex !== -1
+        ? existingList.map((s, idx) => (idx === existingIndex ? newSigItem : s))
+        : [newSigItem, ...existingList];
+
+    setSigFileName('');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+
+    await persistRegionalUpdate(
+      {
+        ...regionalConfig,
+        signatures: nextSignatures,
+      },
+      `Saved official PNG e-signature for ${targetName} (${targetPosition} - ${targetOffice}).`
+    );
+  };
+
+  const handleLoadSignatureForEdit = (sig: RegionalSignatureItem) => {
+    if (!canManageSignatureItem(sig)) return;
+    if (isGlobalAdmin) {
+      const matchedUser = staffUsers.find(
+        (u) =>
+          (sig.userId && u.id === sig.userId) ||
+          (sig.userEmail && u.email.toLowerCase() === sig.userEmail.toLowerCase()) ||
+          formatOfficialAccountName(u).toLowerCase() === sig.officerName.toLowerCase()
+      );
+      setSelectedSignatoryAccountId(matchedUser ? matchedUser.id : 'CUSTOM_ENTRY');
+      setSigOfficerName(sig.officerName);
+      setSigPosition(sig.position);
+      setSigOffice(sig.office);
+      setSigUserEmail(sig.userEmail || matchedUser?.email || '');
+    }
+    setSigRawDataUrl(sig.signatureDataUrl);
+    setSigProcessedDataUrl(sig.signatureDataUrl);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleDeleteSignature = async (sig: RegionalSignatureItem) => {
+    if (!canManageSignatureItem(sig)) return;
+    const nextSignatures = (regionalConfig.signatures || []).filter((s) => s.id !== sig.id);
+    await persistRegionalUpdate(
+      {
+        ...regionalConfig,
+        signatures: nextSignatures,
+      },
+      `Removed e-signature for ${sig.officerName} (${sig.position}).`
+    );
+  };
+
   return (
     <div className="space-y-5 font-sans">
       {/* Top Header Banner */}
@@ -481,7 +863,7 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
                 : 'ODDG-FROO Administrative Control'}
             </span>
             <span aria-hidden="true">·</span>
-            <span>Reflects immediately in Dispatch Slip Driver &amp; Vehicle dropdowns</span>
+            <span>Reflects immediately in Dispatch Slip Creation &amp; Two-Stage Signing</span>
           </div>
 
           <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight flex items-center gap-2">
@@ -489,7 +871,7 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
             <span>Regional Configuration</span>
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 max-w-3xl leading-relaxed">
-            Register and maintain official Regional Field Office drivers, service vehicles (Model and Plate Number), and regional operational resources used when generating official travel dispatch orders.
+            Register and maintain official Regional Field Office drivers, service vehicles (Model and Plate Number), and transparent PNG e-signatures for Dispatch Slip recommendation and approval.
           </p>
         </div>
 
@@ -572,6 +954,29 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
               ({totalAuthorizedVehiclesCount})
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('SIGNATURES');
+              setErrorBanner(null);
+            }}
+            className={`px-4 py-2.5 rounded-lg text-xs font-bold transition flex items-center gap-2 cursor-pointer whitespace-nowrap ${
+              activeTab === 'SIGNATURES'
+                ? 'bg-[#056839] text-white shadow-2xs'
+                : 'bg-white text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <PenTool className="w-4 h-4" />
+            <span>E-Signatures</span>
+            <span
+              className={`ml-1 font-mono text-[11px] tabular-nums ${
+                activeTab === 'SIGNATURES' ? 'text-emerald-100' : 'text-slate-400'
+              }`}
+            >
+              ({totalAuthorizedSignaturesCount})
+            </span>
+          </button>
         </div>
 
         {/* Search Input across active tab */}
@@ -584,7 +989,9 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
             placeholder={
               activeTab === 'DRIVERS'
                 ? 'Search driver name or region...'
-                : 'Search model, plate number, or region...'
+                : activeTab === 'VEHICLES'
+                ? 'Search model, plate number, or region...'
+                : 'Search signatory name, position, or office...'
             }
             className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 focus:bg-white border border-slate-200 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none focus:border-[#056839]"
           />
@@ -625,7 +1032,7 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
             <div className="mb-3">
               <h3 className="text-sm font-bold text-slate-900">Register Official Regional Driver</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Registered drivers appear in the Driver selection dropdown when creating a Dispatch Slip for their assigned Regional Field Office.
+                Registered drivers appear in the Driver selection dropdown when creating a Dispatch Slip for their assigned Regional Field Office or Cluster.
               </p>
             </div>
 
@@ -1081,6 +1488,327 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 3: OFFICIAL E-SIGNATURES (.PNG NO BACKGROUND) ==================== */}
+      {activeTab === 'SIGNATURES' && (
+        <div className="space-y-5">
+          {/* Upload & Live Signatory Block Preview Card */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/70">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <PenTool className="w-4 h-4 text-[#056839]" />
+                    <span>
+                      {isGlobalAdmin
+                        ? 'Upload & Manage Official Signatory E-Signatures (.PNG)'
+                        : 'Upload Your Official Dispatch E-Signature (.PNG)'}
+                    </span>
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Eligible Signatory Positions: <strong>DDG-FROO</strong>, <strong>ODDG FROO EA</strong>, <strong>Cluster Directors</strong>, <strong>Regional Supervisors</strong>, and <strong>REU - Area Supervisors</strong>. Must be a <code>.png</code> image with transparent background.
+                  </p>
+                </div>
+              </div>
+
+              <form onSubmit={handleSaveSignature} className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* Left Column: Signatory Details & PNG File Upload */}
+                <div className="lg:col-span-7 space-y-3.5">
+                  {isGlobalAdmin && (
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Select Signatory Staff Account (or enter manually)
+                      </label>
+                      <select
+                        value={selectedSignatoryAccountId}
+                        onChange={(e) => handleSelectSignatoryAccount(e.target.value)}
+                        className="w-full text-xs font-semibold bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839]"
+                      >
+                        <option value="CUSTOM_ENTRY">-- Custom / Manual Signatory Entry --</option>
+                        {eligibleSignatoryAccounts.map((acc) => (
+                          <option key={acc.id} value={acc.id}>
+                            {formatOfficialAccountName(acc)} — {acc.position} ({acc.office})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Signatory Full Name <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        disabled={!isGlobalAdmin}
+                        value={isGlobalAdmin ? sigOfficerName : currentOfficerFullName}
+                        onChange={(e) => setSigOfficerName(e.target.value.toUpperCase())}
+                        placeholder="e.g. ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV"
+                        className={`w-full text-xs font-bold uppercase border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-[#056839] ${
+                          !isGlobalAdmin ? 'bg-slate-100 text-slate-700 cursor-not-allowed' : 'bg-white text-slate-900'
+                        }`}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Official Position <span className="text-rose-500">*</span>
+                      </label>
+                      {isGlobalAdmin ? (
+                        <select
+                          value={sigPosition}
+                          onChange={(e) => setSigPosition(e.target.value)}
+                          className="w-full text-xs font-medium bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839]"
+                        >
+                          {ELIGIBLE_SIGNATURE_POSITIONS.map((pos) => (
+                            <option key={pos} value={pos}>
+                              {pos}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          disabled
+                          value={currentUser.position}
+                          className="w-full text-xs font-semibold bg-slate-100 border border-slate-300 rounded-lg px-3 py-2 text-slate-700 cursor-not-allowed"
+                        />
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Office / Region / Cluster <span className="text-rose-500">*</span>
+                      </label>
+                      {isGlobalAdmin ? (
+                        <select
+                          value={sigOffice}
+                          onChange={(e) => setSigOffice(e.target.value)}
+                          className="w-full text-xs font-medium bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839]"
+                        >
+                          {allOffices.map((off) => (
+                            <option key={off.id} value={off.code}>
+                              {off.shortLabel}
+                            </option>
+                          ))}
+                          <option value="North Luzon Cluster">North Luzon Cluster</option>
+                          <option value="South Luzon Cluster">South Luzon Cluster</option>
+                          <option value="Visayas Cluster">Visayas Cluster</option>
+                          <option value="Mindanao East Cluster">Mindanao East Cluster</option>
+                          <option value="Mindanao West Cluster">Mindanao West Cluster</option>
+                        </select>
+                      ) : (
+                        <input
+                          type="text"
+                          disabled
+                          value={currentUser.office}
+                          className="w-full text-xs font-semibold bg-slate-100 border border-slate-300 rounded-lg px-3 py-2 text-slate-700 cursor-not-allowed"
+                        />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* PNG Upload Dropzone & Transparent Background Toggle */}
+                  <div className="p-3.5 rounded-xl bg-white border border-slate-300 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div>
+                        <label className="block text-xs font-bold text-slate-800">
+                          Signature Image File (.PNG, Transparent Background) <span className="text-rose-500">*</span>
+                        </label>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          {sigFileName
+                            ? `Selected: ${sigFileName}`
+                            : 'Select a .png file of the handwritten signature.'}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept="image/png,.png"
+                          onChange={handlePngFileChange}
+                          className="hidden"
+                          id="signature-png-upload-input"
+                        />
+                        <label
+                          htmlFor="signature-png-upload-input"
+                          className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Choose .PNG File</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <label className="flex items-center gap-2 pt-2 border-t border-slate-100 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={autoRemoveWhiteBg}
+                        onChange={(e) => setAutoRemoveWhiteBg(e.target.checked)}
+                        className="rounded border-slate-300 text-[#056839] focus:ring-[#056839]"
+                      />
+                      <Sparkles className="w-3.5 h-3.5 text-[#056839]" />
+                      <span className="text-xs font-semibold text-slate-700">
+                        Automatically strip white / light background (ensures clean transparent PNG overlay)
+                      </span>
+                    </label>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2">
+                    {sigProcessedDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSigRawDataUrl('');
+                          setSigProcessedDataUrl('');
+                          setSigFileName('');
+                          if (fileInputRef.current) fileInputRef.current.value = '';
+                        }}
+                        className="px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+                      >
+                        Clear Image
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={isSaving || !sigProcessedDataUrl}
+                      className="px-4 py-2 text-xs font-bold text-white bg-[#056839] hover:bg-[#04522d] rounded-lg shadow-2xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>Save Official E-Signature</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Right Column: Live Document Signatory Placement Preview */}
+                <div className="lg:col-span-5">
+                  <div className="rounded-xl border border-slate-300 bg-white p-4 shadow-2xs">
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-3">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                        Dispatch Slip Signatory Preview
+                      </span>
+                      <span className="text-[11px] font-semibold text-[#056839]">
+                        Transparent Overlay
+                      </span>
+                    </div>
+
+                    <div className="rounded-lg border border-dashed border-slate-300 bg-[#fcfcfc] px-4 py-5 text-center flex flex-col items-center justify-end min-h-[145px]">
+                      {sigProcessedDataUrl ? (
+                        <img
+                          src={sigProcessedDataUrl}
+                          alt="Signatory E-Signature Preview"
+                          className="h-14 max-w-[230px] object-contain -mb-3.5 relative z-10 pointer-events-none select-none"
+                        />
+                      ) : (
+                        <div className="h-12 flex items-center justify-center text-[11px] text-slate-400 italic mb-1">
+                          [Transparent .PNG Signature Overlaps Here]
+                        </div>
+                      )}
+                      <div className="font-bold uppercase tracking-wide text-xs text-slate-900 relative z-0">
+                        {(isGlobalAdmin ? sigOfficerName : currentOfficerFullName) || 'OFFICER NAME'}
+                      </div>
+                      <div className="text-[11px] text-slate-700 leading-snug mt-0.5">
+                        {isGlobalAdmin ? sigPosition : currentUser.position},{' '}
+                        {isGlobalAdmin ? sigOffice : currentUser.office}
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-2.5 leading-relaxed">
+                      When clicking <strong>Recommending Approval</strong> or <strong>Approved by</strong> on a Dispatch Slip, this signature will be stamped directly above your printed name.
+                    </p>
+                  </div>
+                </div>
+              </form>
+            </div>
+
+            {/* Registered E-Signatures Directory Table */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50/50 text-slate-600 font-semibold">
+                    <th className="py-3 px-4 sm:px-5">Signatory Officer</th>
+                    <th className="py-3 px-3">Position</th>
+                    <th className="py-3 px-3">Office / Region / Cluster</th>
+                    <th className="py-3 px-3">Transparent Signature Preview</th>
+                    <th className="py-3 px-4 sm:px-5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {visibleSignatures.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-slate-400">
+                        No e-signatures uploaded yet for this region filter. Upload a transparent .png signature above.
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleSignatures.map((sig) => {
+                      const canEditThis = canManageSignatureItem(sig);
+                      return (
+                        <tr key={sig.id} className="hover:bg-slate-50/80 transition">
+                          <td className="py-3 px-4 sm:px-5 font-bold text-slate-900">
+                            <div>{sig.officerName}</div>
+                            {sig.userEmail && (
+                              <div className="text-[11px] font-normal text-slate-400">
+                                {sig.userEmail}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 font-semibold text-slate-700">
+                            {sig.position}
+                          </td>
+                          <td className="py-3 px-3 text-slate-700">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Building2 className="w-3.5 h-3.5 text-[#056839]" />
+                              <span>{sig.office}</span>
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <div className="inline-flex flex-col items-center justify-center px-3 py-1.5 rounded-lg border border-slate-200 bg-white min-w-[160px]">
+                              <img
+                                src={sig.signatureDataUrl}
+                                alt={`${sig.officerName} signature`}
+                                className="h-9 max-w-[150px] object-contain -mb-2 relative z-10 pointer-events-none select-none"
+                              />
+                              <span className="text-[9px] font-bold uppercase text-slate-700 tracking-tight">
+                                {sig.officerName}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 sm:px-5 text-right whitespace-nowrap">
+                            {canEditThis ? (
+                              <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => handleLoadSignatureForEdit(sig)}
+                                  className="p-1.5 text-slate-500 hover:text-[#056839] hover:bg-emerald-50 rounded-lg transition cursor-pointer"
+                                  title="Replace or edit signature"
+                                >
+                                  <Edit2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteSignature(sig)}
+                                  className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                                  title="Remove signature"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">Read-only</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

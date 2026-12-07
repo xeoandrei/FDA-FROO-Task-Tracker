@@ -21,6 +21,32 @@ export interface SystemConfigData {
 
 const SYSTEM_CONFIG_STORAGE_KEY = 'froo_system_config_v1';
 
+export function getRoleSortOrder(role: UserRole | string): number {
+  switch (role) {
+    case 'STANDARD':
+    case 'RANK_AND_FILE':
+      return 1;
+    case 'REGIONAL_SUPERVISOR':
+      return 2;
+    case 'CLUSTER_DIRECTOR':
+      return 3;
+    case 'ADMIN':
+      return 4;
+    case 'SUPERADMIN':
+      return 5;
+    default:
+      return 99;
+  }
+}
+
+export function sortPositionsByRole(positions: StaffPositionConfigItem[]): StaffPositionConfigItem[] {
+  return [...positions].sort((a, b) => {
+    const roleDiff = getRoleSortOrder(a.defaultRole) - getRoleSortOrder(b.defaultRole);
+    if (roleDiff !== 0) return roleDiff;
+    return 0;
+  });
+}
+
 export const DEFAULT_POSITIONS: StaffPositionConfigItem[] = [
   {
     title: 'Food-Drug Regulation Officer (FDRO)',
@@ -48,8 +74,18 @@ export const DEFAULT_POSITIONS: StaffPositionConfigItem[] = [
     selfRegisterAllowed: true,
   },
   {
+    title: 'REU - Area Supervisor',
+    defaultRole: 'REGIONAL_SUPERVISOR',
+    selfRegisterAllowed: true,
+  },
+  {
     title: 'Cluster Director',
     defaultRole: 'CLUSTER_DIRECTOR',
+    selfRegisterAllowed: false,
+  },
+  {
+    title: 'ODDG FROO EA',
+    defaultRole: 'ADMIN',
     selfRegisterAllowed: false,
   },
   {
@@ -62,11 +98,6 @@ export const DEFAULT_POSITIONS: StaffPositionConfigItem[] = [
     defaultRole: 'ADMIN',
     selfRegisterAllowed: false,
   },
-  {
-    title: 'IT Developer',
-    defaultRole: 'ADMIN',
-    selfRegisterAllowed: false,
-  },
 ];
 
 export function getDefaultSystemConfig(): SystemConfigData {
@@ -74,7 +105,7 @@ export function getDefaultSystemConfig(): SystemConfigData {
     categories: [...CATEGORIES],
     origins: [...ORIGINS],
     outcomes: [...OUTCOMES],
-    positions: DEFAULT_POSITIONS.map((p) => ({ ...p })),
+    positions: sortPositionsByRole(DEFAULT_POSITIONS.map((p) => ({ ...p }))),
     offices: FROO_OFFICES.map((o) => ({ ...o, defaultPersonnel: [...(o.defaultPersonnel || [])] })),
   };
 }
@@ -100,7 +131,7 @@ export function normalizeSystemConfig(raw: Partial<SystemConfigData> | null | un
       ? raw.outcomes.map((o) => String(o).trim()).filter(Boolean)
       : defaults.outcomes;
 
-  const positions: StaffPositionConfigItem[] =
+  let rawPositions: StaffPositionConfigItem[] =
     Array.isArray(raw.positions) && raw.positions.length > 0
       ? raw.positions
           .map((p: any) => ({
@@ -111,8 +142,26 @@ export function normalizeSystemConfig(raw: Partial<SystemConfigData> | null | un
                 ? p.selfRegisterAllowed
                 : p?.defaultRole === 'STANDARD' || p?.defaultRole === 'REGIONAL_SUPERVISOR',
           }))
-          .filter((p) => Boolean(p.title))
-      : defaults.positions;
+          .filter((p) => Boolean(p.title) && p.title.toLowerCase() !== 'it developer')
+      : [...defaults.positions];
+
+  // Ensure REU - Area Supervisor and ODDG FROO EA exist in merged positions
+  if (!rawPositions.some((p) => p.title.toLowerCase() === 'reu - area supervisor')) {
+    rawPositions.push({
+      title: 'REU - Area Supervisor',
+      defaultRole: 'REGIONAL_SUPERVISOR',
+      selfRegisterAllowed: true,
+    });
+  }
+  if (!rawPositions.some((p) => p.title.toLowerCase() === 'oddg froo ea')) {
+    rawPositions.push({
+      title: 'ODDG FROO EA',
+      defaultRole: 'ADMIN',
+      selfRegisterAllowed: false,
+    });
+  }
+
+  const positions = sortPositionsByRole(rawPositions);
 
   const offices: FrooOffice[] =
     Array.isArray(raw.offices) && raw.offices.length > 0
@@ -127,6 +176,17 @@ export function normalizeSystemConfig(raw: Partial<SystemConfigData> | null | un
           }))
           .filter((o) => Boolean(o.code))
       : defaults.offices;
+
+  if (!offices.some((o) => o.code.toUpperCase() === 'ODDG-FROO')) {
+    offices.unshift({
+      id: 'oddg-froo',
+      code: 'ODDG-FROO',
+      name: 'Office of the Deputy Director General for Field Regulatory Operations Office (ODDG-FROO)',
+      shortLabel: 'ODDG-FROO',
+      coverage: 'National / Field Regulatory Operations Headquarters',
+      defaultPersonnel: [],
+    });
+  }
 
   return {
     categories,

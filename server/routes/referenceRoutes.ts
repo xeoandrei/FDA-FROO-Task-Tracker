@@ -5,6 +5,54 @@ import { CATEGORIES, ORIGINS, OUTCOMES, FROO_OFFICES } from '../../src/data/offi
 
 const router = Router();
 
+function getRoleSortWeight(role: string): number {
+  switch (role) {
+    case 'STANDARD':
+    case 'RANK_AND_FILE':
+      return 1;
+    case 'REGIONAL_SUPERVISOR':
+      return 2;
+    case 'CLUSTER_DIRECTOR':
+      return 3;
+    case 'ADMIN':
+      return 4;
+    case 'SUPERADMIN':
+      return 5;
+    default:
+      return 99;
+  }
+}
+
+function normalizeServerPositions(positions: any[]): any[] {
+  const cleaned = (Array.isArray(positions) ? positions : DEFAULT_STAFF_POSITIONS)
+    .map((p: any) => ({
+      title: String(p?.title || '').trim(),
+      defaultRole: p?.defaultRole || 'STANDARD',
+      selfRegisterAllowed:
+        typeof p?.selfRegisterAllowed === 'boolean'
+          ? p.selfRegisterAllowed
+          : p?.defaultRole === 'STANDARD' || p?.defaultRole === 'REGIONAL_SUPERVISOR',
+    }))
+    .filter((p: any) => Boolean(p.title) && p.title.toLowerCase() !== 'it developer');
+
+  if (!cleaned.some((p) => p.title.toLowerCase() === 'reu - area supervisor')) {
+    cleaned.push({
+      title: 'REU - Area Supervisor',
+      defaultRole: 'REGIONAL_SUPERVISOR',
+      selfRegisterAllowed: true,
+    });
+  }
+  if (!cleaned.some((p) => p.title.toLowerCase() === 'oddg froo ea')) {
+    cleaned.push({
+      title: 'ODDG FROO EA',
+      defaultRole: 'ADMIN',
+      selfRegisterAllowed: false,
+    });
+  }
+
+  return cleaned.sort((a, b) => getRoleSortWeight(a.defaultRole) - getRoleSortWeight(b.defaultRole));
+}
+
 const DEFAULT_STAFF_POSITIONS = [
   {
     title: 'Food-Drug Regulation Officer (FDRO)',
@@ -32,8 +80,18 @@ const DEFAULT_STAFF_POSITIONS = [
     selfRegisterAllowed: true,
   },
   {
+    title: 'REU - Area Supervisor',
+    defaultRole: 'REGIONAL_SUPERVISOR',
+    selfRegisterAllowed: true,
+  },
+  {
     title: 'Cluster Director',
     defaultRole: 'CLUSTER_DIRECTOR',
+    selfRegisterAllowed: false,
+  },
+  {
+    title: 'ODDG FROO EA',
+    defaultRole: 'ADMIN',
     selfRegisterAllowed: false,
   },
   {
@@ -43,11 +101,6 @@ const DEFAULT_STAFF_POSITIONS = [
   },
   {
     title: 'Deputy Director General (DDG-FROO)',
-    defaultRole: 'ADMIN',
-    selfRegisterAllowed: false,
-  },
-  {
-    title: 'IT Developer',
     defaultRole: 'ADMIN',
     selfRegisterAllowed: false,
   },
@@ -90,6 +143,7 @@ export async function getLiveSystemConfig(): Promise<any> {
         memorySystemConfig = {
           ...memorySystemConfig,
           ...parsed,
+          positions: normalizeServerPositions(parsed.positions),
           updatedBy: rows[0].updated_by || parsed.updatedBy || 'Superadmin',
           updatedAt: rows[0].updated_at || parsed.updatedAt || new Date().toISOString(),
         };
@@ -99,6 +153,7 @@ export async function getLiveSystemConfig(): Promise<any> {
   } catch (err) {
     console.warn('getLiveSystemConfig fallback notice:', err);
   }
+  memorySystemConfig.positions = normalizeServerPositions(memorySystemConfig.positions);
   return memorySystemConfig;
 }
 
@@ -133,17 +188,11 @@ router.put(
           Array.isArray(outcomes) && outcomes.length > 0
             ? outcomes.map((o: any) => String(o).trim()).filter(Boolean)
             : memorySystemConfig.outcomes,
-        positions:
+        positions: normalizeServerPositions(
           Array.isArray(positions) && positions.length > 0
             ? positions
-                .map((p: any) => ({
-                  title: String(p?.title || '').trim(),
-                  defaultRole: p?.defaultRole || 'STANDARD',
-                  selfRegisterAllowed:
-                    typeof p?.selfRegisterAllowed === 'boolean' ? p.selfRegisterAllowed : true,
-                }))
-                .filter((p: any) => Boolean(p.title))
-            : memorySystemConfig.positions,
+            : memorySystemConfig.positions
+        ),
         offices:
           Array.isArray(offices) && offices.length > 0
             ? offices
@@ -249,7 +298,7 @@ router.get('/roles', async (_req, res) => {
   }
 });
 
-// ==================== REGIONAL CONFIGURATION (DRIVERS & FLEET VEHICLES) ====================
+// ==================== REGIONAL CONFIGURATION (DRIVERS, VEHICLES & E-SIGNATURES) ====================
 const DEFAULT_SERVER_DRIVERS = [
   {
     id: 'drv-default-1',
@@ -385,6 +434,7 @@ const DEFAULT_SERVER_VEHICLES = [
 let memoryRegionalConfig: any = {
   drivers: [...DEFAULT_SERVER_DRIVERS],
   vehicles: [...DEFAULT_SERVER_VEHICLES],
+  signatures: [],
   updatedAt: new Date().toISOString(),
   updatedBy: 'System Default',
 };
@@ -403,6 +453,7 @@ export async function getLiveRegionalConfig(): Promise<any> {
         memoryRegionalConfig = {
           drivers: Array.isArray(parsed.drivers) ? parsed.drivers : memoryRegionalConfig.drivers,
           vehicles: Array.isArray(parsed.vehicles) ? parsed.vehicles : memoryRegionalConfig.vehicles,
+          signatures: Array.isArray(parsed.signatures) ? parsed.signatures : memoryRegionalConfig.signatures || [],
           updatedBy: rows[0].updated_by || parsed.updatedBy || 'Regional Administrator',
           updatedAt: rows[0].updated_at || parsed.updatedAt || new Date().toISOString(),
         };
@@ -415,20 +466,20 @@ export async function getLiveRegionalConfig(): Promise<any> {
   return memoryRegionalConfig;
 }
 
-// GET /api/references/regional-config - returns drivers and vehicles roster for dispatch creation
+// GET /api/references/regional-config - returns drivers, vehicles, and signatures roster for dispatch creation
 router.get('/regional-config', async (_req, res) => {
   const cfg = await getLiveRegionalConfig();
   res.json(cfg);
 });
 
-// PUT /api/references/regional-config - updates drivers and vehicles roster (SUPERADMIN, ADMIN, CLUSTER_DIRECTOR, REGIONAL_SUPERVISOR)
+// PUT /api/references/regional-config - updates drivers, vehicles, and signatures roster (SUPERADMIN, ADMIN, CLUSTER_DIRECTOR, REGIONAL_SUPERVISOR)
 router.put(
   '/regional-config',
   authenticateToken,
   requireRoles('SUPERADMIN', 'ADMIN', 'CLUSTER_DIRECTOR', 'REGIONAL_SUPERVISOR'),
   async (req: AuthenticatedRequest, res) => {
     try {
-      const { drivers, vehicles } = req.body || {};
+      const { drivers, vehicles, signatures } = req.body || {};
       const actorName = req.user
         ? `${req.user.firstName} ${req.user.lastName} (${req.user.office || req.user.role})`
         : 'Authorized Supervisor';
@@ -469,9 +520,28 @@ router.put(
             .filter((v: any) => Boolean(v.model) && Boolean(v.plateNumber) && Boolean(v.region))
         : currentCfg.vehicles;
 
+      const nextSignatures = Array.isArray(signatures)
+        ? signatures
+            .map((s: any, idx: number) => ({
+              id: String(s?.id || `sig-${idx}-${Date.now()}`),
+              userId: s?.userId ? String(s.userId).trim() : undefined,
+              userEmail: s?.userEmail ? String(s.userEmail).trim().toLowerCase() : undefined,
+              officerName: String(s?.officerName || '')
+                .trim()
+                .toUpperCase(),
+              position: String(s?.position || 'Regional Supervisor').trim(),
+              office: String(s?.office || req.user?.office || 'Region NCR').trim(),
+              signatureDataUrl: String(s?.signatureDataUrl || '').trim(),
+              updatedAt: s?.updatedAt || new Date().toISOString(),
+              updatedBy: s?.updatedBy || actorName,
+            }))
+            .filter((s: any) => Boolean(s.officerName) && Boolean(s.signatureDataUrl))
+        : currentCfg.signatures || [];
+
       const nextConfig = {
         drivers: nextDrivers,
         vehicles: nextVehicles,
+        signatures: nextSignatures,
         updatedAt: new Date().toISOString(),
         updatedBy: actorName,
       };
@@ -497,7 +567,7 @@ router.put(
                 req.user.id,
                 req.user.email,
                 req.user.role,
-                `${actorName} updated Regional Configuration (${nextConfig.drivers.length} drivers, ${nextConfig.vehicles.length} vehicles).`,
+                `${actorName} updated Regional Configuration (${nextConfig.drivers.length} drivers, ${nextConfig.vehicles.length} vehicles, ${nextConfig.signatures.length} e-signatures).`,
                 'REGIONAL_CONFIG',
                 'Regional Configuration',
               ]
