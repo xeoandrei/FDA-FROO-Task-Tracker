@@ -5,9 +5,9 @@ import {
   Trash2,
   Calendar,
   FileText,
-  ShieldCheck,
   RotateCcw,
   CheckCircle,
+  Lock,
 } from 'lucide-react';
 import { Task, DispatchSlip, DispatchStatus } from '../types/task';
 import { UserAccount } from '../types/auth';
@@ -440,23 +440,20 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
       targetStatus === 'Pending ODDG FROO Approval' ||
       targetStatus === 'Pending ODDG Approval'
     ) {
-      const eaUser = activeAccounts.find(
-        (u) => u.position.trim().toLowerCase() === 'oddg froo ea'
-      );
-      const eaSig = signaturesList.find(
-        (s) => s.position.trim().toLowerCase() === 'oddg froo ea'
-      );
+      const isEaPos = (pos: string) => {
+        const norm = pos.trim().toLowerCase();
+        return norm === 'oddg-froo ea' || norm === 'oddg froo ea';
+      };
+      const isDdgPos = (pos: string) => {
+        const norm = pos.trim().toLowerCase();
+        return norm === 'deputy director general (ddg-froo)' || norm === 'ddg-froo';
+      };
 
-      const ddgUser = activeAccounts.find(
-        (u) =>
-          u.position.trim().toLowerCase() === 'deputy director general (ddg-froo)' ||
-          u.position.trim().toLowerCase().includes('ddg-froo')
-      );
-      const ddgSig = signaturesList.find(
-        (s) =>
-          s.position.trim().toLowerCase() === 'deputy director general (ddg-froo)' ||
-          s.position.trim().toLowerCase().includes('ddg-froo')
-      );
+      const eaUser = activeAccounts.find((u) => isEaPos(u.position));
+      const eaSig = signaturesList.find((s) => isEaPos(s.position));
+
+      const ddgUser = activeAccounts.find((u) => isDdgPos(u.position));
+      const ddgSig = signaturesList.find((s) => isDdgPos(s.position));
 
       return {
         recommendedByName: eaUser
@@ -465,10 +462,10 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
           ? eaSig.officerName
           : 'JON JOSEPH H. MEDRANO',
         recommendedByTitle: eaUser
-          ? `${eaUser.position}, ${eaUser.office || 'ODDG-FROO'}`
+          ? `${eaUser.position === 'ODDG FROO EA' ? 'ODDG-FROO EA' : eaUser.position}, ${eaUser.office || 'ODDG-FROO'}`
           : eaSig
-          ? `${eaSig.position}, ${eaSig.office || 'ODDG-FROO'}`
-          : 'Executive Assistant III, ODDG-FROO',
+          ? `${eaSig.position === 'ODDG FROO EA' ? 'ODDG-FROO EA' : eaSig.position}, ${eaSig.office || 'ODDG-FROO'}`
+          : 'ODDG-FROO EA, ODDG-FROO',
         approvedByName: ddgUser
           ? formatStaffOfficialName(ddgUser)
           : ddgSig
@@ -476,7 +473,9 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
           : 'ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV',
         approvedByTitle: ddgUser
           ? `${ddgUser.position}, ${ddgUser.office || 'ODDG-FROO'}`
-          : 'Deputy Director General - Field Regulatory Operations Office',
+          : ddgSig
+          ? `${ddgSig.position}, ${ddgSig.office || 'ODDG-FROO'}`
+          : 'Deputy Director General (DDG-FROO), ODDG-FROO',
       };
     }
 
@@ -758,18 +757,6 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
 
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto space-y-5 text-xs text-slate-700 pb-safe">
-          {/* Header Info Banner */}
-          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 flex items-start gap-2.5">
-            <ShieldCheck className="w-4 h-4 text-[#056839] shrink-0 mt-0.5" />
-            <div className="text-[11.5px] text-emerald-950 leading-snug">
-              Official FROO Dispatch Slip format. Control numbers are auto-generated based on the dispatch region, calendar year, and sequential mission count.
-              <span className="block mt-1 font-semibold text-emerald-800">
-                • Pending RFO / REU Approval auto-populates the Regional or REU Supervisor (Recommended by) and Cluster Director (Approved by).
-                <br />• Pending ODDG FROO Approval auto-populates ODDG FROO EA (Recommended by) and DDG-FROO (Approved by).
-              </span>
-            </div>
-          </div>
-
           {/* Row 1: Auto-Generated Control Number & Combined Schedule Summary */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -802,20 +789,23 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Combined Dispatch Schedule (Auto-Formatted)
+              <label className="text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1.5">
+                <span>Combined Dispatch Schedule (Auto-Formatted)</span>
+                <Lock className="w-3 h-3 text-slate-400" />
               </label>
               <div className="relative">
                 <input
                   type="text"
                   readOnly
+                  disabled
+                  tabIndex={-1}
                   value={consolidatedDispatchDate}
-                  className="w-full text-xs font-semibold tabular-nums bg-emerald-50/60 border border-emerald-200 rounded-lg px-3 py-2 text-emerald-950 focus:outline-none"
+                  className="w-full text-xs font-semibold tabular-nums bg-slate-100 border border-slate-300 rounded-lg px-3 py-2 pr-8 text-slate-700 cursor-not-allowed select-none"
                 />
-                <Calendar className="w-4 h-4 text-[#056839] absolute right-3 top-2.5 pointer-events-none" />
+                <Calendar className="w-4 h-4 text-slate-400 absolute right-3 top-2.5 pointer-events-none" />
               </div>
               <span className="text-[10px] text-slate-400 mt-1 block">
-                Automatically combined from the Targeted Date(s) below
+                Locked — automatically combined from the Targeted Date(s) below
               </span>
             </div>
           </div>
@@ -1146,7 +1136,7 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div>
                   <span className="text-[11px] font-semibold text-slate-600 block">
-                    Recommended By (Auto-Resolved from Account):
+                    Recommended By:
                   </span>
                   <input
                     type="text"
@@ -1172,7 +1162,7 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
 
                 <div>
                   <span className="text-[11px] font-semibold text-slate-600 block">
-                    Approved By (Auto-Resolved from Account):
+                    Approved By:
                   </span>
                   <input
                     type="text"

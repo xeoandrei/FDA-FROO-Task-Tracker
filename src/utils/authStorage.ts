@@ -26,7 +26,7 @@ export function determineRole(email: string, office: string, position: UserPosit
   if (
     office === 'ODDG-FROO' ||
     position === 'Deputy Director General (DDG-FROO)' ||
-    position === 'ODDG FROO EA' ||
+    position === 'ODDG-FROO EA' ||
     position === 'ODDG-FROO Staff'
   ) {
     return 'ADMIN';
@@ -76,6 +76,11 @@ export function getStoredUsers(): UserAccount[] {
       const normalized = deduplicateUsers(
         parsed.map((u: UserAccount) => {
           const isSuper = u.email.toLowerCase() === SUPERADMIN_EMAIL || u.id === 'usr-superadmin';
+          const normalizedPosition: UserPosition = isSuper
+            ? 'IT Developer'
+            : String(u.position || '').trim().toLowerCase() === 'oddg froo ea'
+            ? 'ODDG-FROO EA'
+            : u.position;
           return {
             ...u,
             id: isSuper ? 'usr-superadmin' : u.id,
@@ -83,7 +88,7 @@ export function getStoredUsers(): UserAccount[] {
             middleInitial: isSuper ? 'L.' : u.middleInitial,
             lastName: isSuper ? 'Delgado' : u.lastName,
             role: (u.role as string) === 'RANK_AND_FILE' ? 'STANDARD' : u.role,
-            position: isSuper ? 'IT Developer' : u.position,
+            position: normalizedPosition,
           };
         })
       );
@@ -114,6 +119,10 @@ export function saveStoredUsers(users: UserAccount[]): void {
     const normalized = deduplicateUsers(
       users.map((u) => {
         const isSuper = u.email.toLowerCase() === SUPERADMIN_EMAIL || u.id === 'usr-superadmin';
+        const normalizedPos: UserPosition =
+          String(u.position || '').trim().toLowerCase() === 'oddg froo ea'
+            ? 'ODDG-FROO EA'
+            : u.position;
         return isSuper
           ? {
               ...u,
@@ -123,7 +132,10 @@ export function saveStoredUsers(users: UserAccount[]): void {
               lastName: 'Delgado',
               position: 'IT Developer' as UserPosition,
             }
-          : u;
+          : {
+              ...u,
+              position: normalizedPos,
+            };
       })
     );
     localStorage.setItem(USERS_STORAGE_KEY, JSON.stringify(normalized));

@@ -24,16 +24,33 @@ function getRoleSortWeight(role: string): number {
 }
 
 function normalizeServerPositions(positions: any[]): any[] {
-  const cleaned = (Array.isArray(positions) ? positions : DEFAULT_STAFF_POSITIONS)
-    .map((p: any) => ({
-      title: String(p?.title || '').trim(),
-      defaultRole: p?.defaultRole || 'STANDARD',
-      selfRegisterAllowed:
-        typeof p?.selfRegisterAllowed === 'boolean'
-          ? p.selfRegisterAllowed
-          : p?.defaultRole === 'STANDARD' || p?.defaultRole === 'REGIONAL_SUPERVISOR',
-    }))
+  const mapped = (Array.isArray(positions) ? positions : DEFAULT_STAFF_POSITIONS)
+    .map((p: any) => {
+      const rawTitle = String(p?.title || '').trim();
+      const canonicalTitle =
+        rawTitle.toLowerCase() === 'oddg froo ea' || rawTitle.toLowerCase() === 'oddg-froo ea'
+          ? 'ODDG-FROO EA'
+          : rawTitle;
+      return {
+        title: canonicalTitle,
+        defaultRole: p?.defaultRole || 'STANDARD',
+        selfRegisterAllowed:
+          typeof p?.selfRegisterAllowed === 'boolean'
+            ? p.selfRegisterAllowed
+            : p?.defaultRole === 'STANDARD' || p?.defaultRole === 'REGIONAL_SUPERVISOR',
+      };
+    })
     .filter((p: any) => Boolean(p.title) && p.title.toLowerCase() !== 'it developer');
+
+  const seenTitles = new Set<string>();
+  const cleaned: any[] = [];
+  for (const pos of mapped) {
+    const key = pos.title.toLowerCase();
+    if (!seenTitles.has(key)) {
+      seenTitles.add(key);
+      cleaned.push(pos);
+    }
+  }
 
   if (!cleaned.some((p) => p.title.toLowerCase() === 'reu - area supervisor')) {
     cleaned.push({
@@ -42,9 +59,9 @@ function normalizeServerPositions(positions: any[]): any[] {
       selfRegisterAllowed: true,
     });
   }
-  if (!cleaned.some((p) => p.title.toLowerCase() === 'oddg froo ea')) {
+  if (!cleaned.some((p) => p.title.toLowerCase() === 'oddg-froo ea')) {
     cleaned.push({
-      title: 'ODDG FROO EA',
+      title: 'ODDG-FROO EA',
       defaultRole: 'ADMIN',
       selfRegisterAllowed: false,
     });
@@ -90,7 +107,7 @@ const DEFAULT_STAFF_POSITIONS = [
     selfRegisterAllowed: false,
   },
   {
-    title: 'ODDG FROO EA',
+    title: 'ODDG-FROO EA',
     defaultRole: 'ADMIN',
     selfRegisterAllowed: false,
   },

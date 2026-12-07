@@ -68,7 +68,7 @@ export const ELIGIBLE_SIGNATURE_POSITIONS: string[] = [
   'Regional Supervisor',
   'REU - Area Supervisor',
   'Cluster Director',
-  'ODDG FROO EA',
+  'ODDG-FROO EA',
   'Deputy Director General (DDG-FROO)',
 ];
 
@@ -361,7 +361,10 @@ export function normalizeRegionalConfig(
           officerName: String(s?.officerName || '')
             .trim()
             .toUpperCase(),
-          position: String(s?.position || 'Regional Supervisor').trim(),
+          position:
+            String(s?.position || '').trim().toLowerCase() === 'oddg froo ea'
+              ? 'ODDG-FROO EA'
+              : String(s?.position || 'Regional Supervisor').trim(),
           office: String(s?.office || 'Region NCR').trim(),
           signatureDataUrl: String(s?.signatureDataUrl || '').trim(),
           updatedAt: s?.updatedAt,

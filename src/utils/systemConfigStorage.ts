@@ -84,7 +84,7 @@ export const DEFAULT_POSITIONS: StaffPositionConfigItem[] = [
     selfRegisterAllowed: false,
   },
   {
-    title: 'ODDG FROO EA',
+    title: 'ODDG-FROO EA',
     defaultRole: 'ADMIN',
     selfRegisterAllowed: false,
   },
@@ -131,21 +131,39 @@ export function normalizeSystemConfig(raw: Partial<SystemConfigData> | null | un
       ? raw.outcomes.map((o) => String(o).trim()).filter(Boolean)
       : defaults.outcomes;
 
-  let rawPositions: StaffPositionConfigItem[] =
+  const mappedPositions: StaffPositionConfigItem[] =
     Array.isArray(raw.positions) && raw.positions.length > 0
       ? raw.positions
-          .map((p: any) => ({
-            title: String(p?.title || '').trim(),
-            defaultRole: (p?.defaultRole || 'STANDARD') as UserRole,
-            selfRegisterAllowed:
-              typeof p?.selfRegisterAllowed === 'boolean'
-                ? p.selfRegisterAllowed
-                : p?.defaultRole === 'STANDARD' || p?.defaultRole === 'REGIONAL_SUPERVISOR',
-          }))
+          .map((p: any) => {
+            const rawTitle = String(p?.title || '').trim();
+            const canonicalTitle =
+              rawTitle.toLowerCase() === 'oddg froo ea' || rawTitle.toLowerCase() === 'oddg-froo ea'
+                ? 'ODDG-FROO EA'
+                : rawTitle;
+            return {
+              title: canonicalTitle,
+              defaultRole: (p?.defaultRole || 'STANDARD') as UserRole,
+              selfRegisterAllowed:
+                typeof p?.selfRegisterAllowed === 'boolean'
+                  ? p.selfRegisterAllowed
+                  : p?.defaultRole === 'STANDARD' || p?.defaultRole === 'REGIONAL_SUPERVISOR',
+            };
+          })
           .filter((p) => Boolean(p.title) && p.title.toLowerCase() !== 'it developer')
       : [...defaults.positions];
 
-  // Ensure REU - Area Supervisor and ODDG FROO EA exist in merged positions
+  // Deduplicate positions by lowercase title so ODDG-FROO EA and ODDG FROO EA never duplicate
+  const seenTitles = new Set<string>();
+  const rawPositions: StaffPositionConfigItem[] = [];
+  for (const pos of mappedPositions) {
+    const key = pos.title.toLowerCase();
+    if (!seenTitles.has(key)) {
+      seenTitles.add(key);
+      rawPositions.push(pos);
+    }
+  }
+
+  // Ensure REU - Area Supervisor and ODDG-FROO EA exist in merged positions
   if (!rawPositions.some((p) => p.title.toLowerCase() === 'reu - area supervisor')) {
     rawPositions.push({
       title: 'REU - Area Supervisor',
@@ -153,9 +171,9 @@ export function normalizeSystemConfig(raw: Partial<SystemConfigData> | null | un
       selfRegisterAllowed: true,
     });
   }
-  if (!rawPositions.some((p) => p.title.toLowerCase() === 'oddg froo ea')) {
+  if (!rawPositions.some((p) => p.title.toLowerCase() === 'oddg-froo ea')) {
     rawPositions.push({
-      title: 'ODDG FROO EA',
+      title: 'ODDG-FROO EA',
       defaultRole: 'ADMIN',
       selfRegisterAllowed: false,
     });

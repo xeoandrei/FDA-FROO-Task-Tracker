@@ -668,17 +668,32 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
       };
     }
 
-    if (currentUser.role === 'STANDARD' || (currentUser.role as string) === 'RANK_AND_FILE') {
+    const userPosNorm = String(currentUser.position || '').trim().toLowerCase();
+
+    if (
+      currentUser.role === 'STANDARD' ||
+      (currentUser.role as string) === 'RANK_AND_FILE' ||
+      userPosNorm === 'oddg-froo staff'
+    ) {
       return {
         canRecommend: false,
         canApproveFinal: false,
         canDisapprove: false,
-        reason: 'Standard staff accounts are not authorized to sign dispatch slips.',
+        reason:
+          userPosNorm === 'oddg-froo staff'
+            ? 'ODDG-FROO Staff accounts do not have signatory authority. Requires ODDG-FROO EA or DDG-FROO authority.'
+            : 'Standard staff accounts are not authorized to sign dispatch slips.',
       };
     }
 
     const recommendedDone = isRecommendedSigned(slip);
-    const isSuperOrAdmin = currentUser.role === 'SUPERADMIN' || currentUser.role === 'ADMIN';
+    const isTopSignatoryAdmin =
+      currentUser.role === 'SUPERADMIN' ||
+      userPosNorm === 'deputy director general (ddg-froo)' ||
+      userPosNorm === 'ddg-froo' ||
+      userPosNorm === 'oddg-froo ea' ||
+      userPosNorm === 'oddg froo ea';
+
     const clusterRegions =
       currentUser.role === 'CLUSTER_DIRECTOR'
         ? getRegionsForCluster(resolveUserClusterCode(currentUser))
@@ -693,7 +708,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
     const isReuDispatch = slip.status === 'Pending REU Approval';
 
     if (isOddgDispatch) {
-      const canActOnOddg = isSuperOrAdmin || currentUser.office === 'ODDG-FROO';
+      const canActOnOddg = isTopSignatoryAdmin;
       return {
         canRecommend: canActOnOddg && !recommendedDone,
         canApproveFinal: canActOnOddg && recommendedDone,
@@ -712,9 +727,10 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
         (currentUser.position === 'REU - Area Supervisor' ||
           doesRegionMatch(task.region, currentUser.office));
 
-      const canRec = (isReuSupervisor || isClusterDirectorForTask || isSuperOrAdmin) && !recommendedDone;
-      const canApp = (isClusterDirectorForTask || isSuperOrAdmin) && recommendedDone;
-      const canDis = isReuSupervisor || isClusterDirectorForTask || isSuperOrAdmin;
+      const canRec =
+        (isReuSupervisor || isClusterDirectorForTask || isTopSignatoryAdmin) && !recommendedDone;
+      const canApp = (isClusterDirectorForTask || isTopSignatoryAdmin) && recommendedDone;
+      const canDis = isReuSupervisor || isClusterDirectorForTask || isTopSignatoryAdmin;
 
       return {
         canRecommend: canRec,
@@ -732,10 +748,10 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
       doesRegionMatch(task.region, currentUser.office);
 
     const canRec =
-      (isRegionalSupervisorForTask || isClusterDirectorForTask || isSuperOrAdmin) &&
+      (isRegionalSupervisorForTask || isClusterDirectorForTask || isTopSignatoryAdmin) &&
       !recommendedDone;
-    const canApp = (isClusterDirectorForTask || isSuperOrAdmin) && recommendedDone;
-    const canDis = isRegionalSupervisorForTask || isClusterDirectorForTask || isSuperOrAdmin;
+    const canApp = (isClusterDirectorForTask || isTopSignatoryAdmin) && recommendedDone;
+    const canDis = isRegionalSupervisorForTask || isClusterDirectorForTask || isTopSignatoryAdmin;
 
     return {
       canRecommend: canRec,

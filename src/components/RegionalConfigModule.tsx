@@ -152,6 +152,16 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
   const isClusterDirector = currentUser.role === 'CLUSTER_DIRECTOR';
   const isRegionalSupervisor = currentUser.role === 'REGIONAL_SUPERVISOR';
 
+  const normalizedCurrentPos = String(currentUser.position || '').trim().toLowerCase();
+  const isTopSignatoryAdmin =
+    currentUser.role === 'SUPERADMIN' ||
+    normalizedCurrentPos === 'deputy director general (ddg-froo)' ||
+    normalizedCurrentPos === 'oddg-froo ea' ||
+    normalizedCurrentPos === 'oddg froo ea';
+  const isEligibleSignatoryUser =
+    isTopSignatoryAdmin ||
+    ELIGIBLE_SIGNATURE_POSITIONS.some((ep) => ep.toLowerCase() === normalizedCurrentPos);
+
   const allOffices = systemConfig.offices?.length ? systemConfig.offices : FROO_OFFICES;
 
   // Compute the list of Regional / FROO offices the logged-in user is authorized to manage, sorted in canonical region order
@@ -220,18 +230,15 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
   const [autoRemoveWhiteBg, setAutoRemoveWhiteBg] = useState<boolean>(true);
   const [sigFileName, setSigFileName] = useState<string>('');
 
-  // Eligible Signatory Accounts from User Registry (for Admin dropdown selector)
+  // Eligible Signatory Accounts from User Registry (strictly signatory positions; excludes ODDG-FROO Staff)
   const eligibleSignatoryAccounts = useMemo(() => {
     return staffUsers
       .filter((u) => {
         if (u.status === 'deactivated') return false;
-        const pos = String(u.position || '').trim();
-        return (
-          ELIGIBLE_SIGNATURE_POSITIONS.some((ep) => ep.toLowerCase() === pos.toLowerCase()) ||
-          u.role === 'REGIONAL_SUPERVISOR' ||
-          u.role === 'CLUSTER_DIRECTOR' ||
-          u.role === 'ADMIN' ||
-          u.role === 'SUPERADMIN'
+        const pos = String(u.position || '').trim().toLowerCase();
+        if (pos === 'oddg-froo staff') return false;
+        return ELIGIBLE_SIGNATURE_POSITIONS.some(
+          (ep) => ep.toLowerCase() === pos || (ep === 'ODDG-FROO EA' && pos === 'oddg froo ea')
         );
       })
       .sort((a, b) => {
@@ -283,7 +290,7 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
 
   // Pre-load the user's existing signature if they already uploaded one
   useEffect(() => {
-    if (!isGlobalAdmin) {
+    if (!isTopSignatoryAdmin && isEligibleSignatoryUser) {
       const ownExisting = (regionalConfig.signatures || []).find(
         (s) =>
           (s.userId && s.userId === currentUser.id) ||
@@ -297,7 +304,7 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
         setSigProcessedDataUrl(ownExisting.signatureDataUrl);
       }
     }
-  }, [regionalConfig.signatures, isGlobalAdmin, currentUser, currentOfficerFullName, sigRawDataUrl]);
+  }, [regionalConfig.signatures, isTopSignatoryAdmin, isEligibleSignatoryUser, currentUser, currentOfficerFullName, sigRawDataUrl]);
 
   if (!isAuthorizedRole) {
     return (
@@ -331,7 +338,8 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
   };
 
   const canManageSignatureItem = (item: RegionalSignatureItem): boolean => {
-    if (isGlobalAdmin) return true;
+    if (!isEligibleSignatoryUser) return false;
+    if (isTopSignatoryAdmin) return true;
     return (
       (Boolean(item.userId) && item.userId === currentUser.id) ||
       (Boolean(item.userEmail) && item.userEmail!.toLowerCase() === currentUser.email.toLowerCase()) ||
@@ -746,15 +754,19 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
 
   const handleSaveSignature = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetName = (isGlobalAdmin ? sigOfficerName : currentOfficerFullName).trim().toUpperCase();
-    const targetPosition = (isGlobalAdmin ? sigPosition : currentUser.position).trim();
-    const targetOffice = (isGlobalAdmin ? sigOffice : currentUser.office).trim();
-    const targetUserId = isGlobalAdmin
+    if (!isEligibleSignatoryUser) {
+      setErrorBanner('Only DDG-FROO, ODDG-FROO EA, Cluster Directors, Regional Supervisors, and REU - Area Supervisors are authorized to upload signatory e-signatures.');
+      return;
+    }
+    const targetName = (isTopSignatoryAdmin ? sigOfficerName : currentOfficerFullName).trim().toUpperCase();
+    const targetPosition = (isTopSignatoryAdmin ? sigPosition : currentUser.position).trim();
+    const targetOffice = (isTopSignatoryAdmin ? sigOffice : currentUser.office).trim();
+    const targetUserId = isTopSignatoryAdmin
       ? selectedSignatoryAccountId !== 'CUSTOM_ENTRY'
         ? selectedSignatoryAccountId
         : undefined
       : currentUser.id;
-    const targetUserEmail = isGlobalAdmin
+    const targetUserEmail = isTopSignatoryAdmin
       ? selectedSignatoryAccountId !== 'CUSTOM_ENTRY'
         ? sigUserEmail
         : undefined
@@ -819,7 +831,7 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
 
   const handleLoadSignatureForEdit = (sig: RegionalSignatureItem) => {
     if (!canManageSignatureItem(sig)) return;
-    if (isGlobalAdmin) {
+    if (isTopSignatoryAdmin) {
       const matchedUser = staffUsers.find(
         (u) =>
           (sig.userId && u.id === sig.userId) ||
@@ -1497,233 +1509,242 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
         <div className="space-y-5">
           {/* Upload & Live Signatory Block Preview Card */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-            <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/70">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                    <PenTool className="w-4 h-4 text-[#056839]" />
-                    <span>
-                      {isGlobalAdmin
-                        ? 'Upload & Manage Official Signatory E-Signatures (.PNG)'
-                        : 'Upload Your Official Dispatch E-Signature (.PNG)'}
-                    </span>
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Eligible Signatory Positions: <strong>DDG-FROO</strong>, <strong>ODDG FROO EA</strong>, <strong>Cluster Directors</strong>, <strong>Regional Supervisors</strong>, and <strong>REU - Area Supervisors</strong>. Must be a <code>.png</code> image with transparent background.
-                  </p>
-                </div>
-              </div>
-
-              <form onSubmit={handleSaveSignature} className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                {/* Left Column: Signatory Details & PNG File Upload */}
-                <div className="lg:col-span-7 space-y-3.5">
-                  {isGlobalAdmin && (
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Select Signatory Staff Account (or enter manually)
-                      </label>
-                      <select
-                        value={selectedSignatoryAccountId}
-                        onChange={(e) => handleSelectSignatoryAccount(e.target.value)}
-                        className="w-full text-xs font-semibold bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839]"
-                      >
-                        <option value="CUSTOM_ENTRY">-- Custom / Manual Signatory Entry --</option>
-                        {eligibleSignatoryAccounts.map((acc) => (
-                          <option key={acc.id} value={acc.id}>
-                            {formatOfficialAccountName(acc)} — {acc.position} ({acc.office})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Signatory Full Name <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        disabled={!isGlobalAdmin}
-                        value={isGlobalAdmin ? sigOfficerName : currentOfficerFullName}
-                        onChange={(e) => setSigOfficerName(e.target.value.toUpperCase())}
-                        placeholder="e.g. ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV"
-                        className={`w-full text-xs font-bold uppercase border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-[#056839] ${
-                          !isGlobalAdmin ? 'bg-slate-100 text-slate-700 cursor-not-allowed' : 'bg-white text-slate-900'
-                        }`}
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Official Position <span className="text-rose-500">*</span>
-                      </label>
-                      {isGlobalAdmin ? (
-                        <select
-                          value={sigPosition}
-                          onChange={(e) => setSigPosition(e.target.value)}
-                          className="w-full text-xs font-medium bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839]"
-                        >
-                          {ELIGIBLE_SIGNATURE_POSITIONS.map((pos) => (
-                            <option key={pos} value={pos}>
-                              {pos}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <input
-                          type="text"
-                          disabled
-                          value={currentUser.position}
-                          className="w-full text-xs font-semibold bg-slate-100 border border-slate-300 rounded-lg px-3 py-2 text-slate-700 cursor-not-allowed"
-                        />
-                      )}
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                        Office / Region / Cluster <span className="text-rose-500">*</span>
-                      </label>
-                      {isGlobalAdmin ? (
-                        <select
-                          value={sigOffice}
-                          onChange={(e) => setSigOffice(e.target.value)}
-                          className="w-full text-xs font-medium bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839]"
-                        >
-                          {allOffices.map((off) => (
-                            <option key={off.id} value={off.code}>
-                              {off.shortLabel}
-                            </option>
-                          ))}
-                          <option value="North Luzon Cluster">North Luzon Cluster</option>
-                          <option value="South Luzon Cluster">South Luzon Cluster</option>
-                          <option value="Visayas Cluster">Visayas Cluster</option>
-                          <option value="Mindanao East Cluster">Mindanao East Cluster</option>
-                          <option value="Mindanao West Cluster">Mindanao West Cluster</option>
-                        </select>
-                      ) : (
-                        <input
-                          type="text"
-                          disabled
-                          value={currentUser.office}
-                          className="w-full text-xs font-semibold bg-slate-100 border border-slate-300 rounded-lg px-3 py-2 text-slate-700 cursor-not-allowed"
-                        />
-                      )}
-                    </div>
-                  </div>
-
-                  {/* PNG Upload Dropzone & Transparent Background Toggle */}
-                  <div className="p-3.5 rounded-xl bg-white border border-slate-300 space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-800">
-                          Signature Image File (.PNG, Transparent Background) <span className="text-rose-500">*</span>
-                        </label>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          {sigFileName
-                            ? `Selected: ${sigFileName}`
-                            : 'Select a .png file of the handwritten signature.'}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <input
-                          ref={fileInputRef}
-                          type="file"
-                          accept="image/png,.png"
-                          onChange={handlePngFileChange}
-                          className="hidden"
-                          id="signature-png-upload-input"
-                        />
-                        <label
-                          htmlFor="signature-png-upload-input"
-                          className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
-                        >
-                          <Upload className="w-3.5 h-3.5" />
-                          <span>Choose .PNG File</span>
-                        </label>
-                      </div>
-                    </div>
-
-                    <label className="flex items-center gap-2 pt-2 border-t border-slate-100 cursor-pointer select-none">
-                      <input
-                        type="checkbox"
-                        checked={autoRemoveWhiteBg}
-                        onChange={(e) => setAutoRemoveWhiteBg(e.target.checked)}
-                        className="rounded border-slate-300 text-[#056839] focus:ring-[#056839]"
-                      />
-                      <Sparkles className="w-3.5 h-3.5 text-[#056839]" />
-                      <span className="text-xs font-semibold text-slate-700">
-                        Automatically strip white / light background (ensures clean transparent PNG overlay)
+            {isEligibleSignatoryUser ? (
+              <div className="p-4 sm:p-5 border-b border-slate-200 bg-slate-50/70">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                      <PenTool className="w-4 h-4 text-[#056839]" />
+                      <span>
+                        {isTopSignatoryAdmin
+                          ? 'Upload & Manage Official Signatory E-Signatures (.PNG)'
+                          : 'Upload Your Official Dispatch E-Signature (.PNG)'}
                       </span>
-                    </label>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2">
-                    {sigProcessedDataUrl && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSigRawDataUrl('');
-                          setSigProcessedDataUrl('');
-                          setSigFileName('');
-                          if (fileInputRef.current) fileInputRef.current.value = '';
-                        }}
-                        className="px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-lg transition cursor-pointer"
-                      >
-                        Clear Image
-                      </button>
-                    )}
-                    <button
-                      type="submit"
-                      disabled={isSaving || !sigProcessedDataUrl}
-                      className="px-4 py-2 text-xs font-bold text-white bg-[#056839] hover:bg-[#04522d] rounded-lg shadow-2xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                    >
-                      <Check className="w-4 h-4" />
-                      <span>Save Official E-Signature</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Right Column: Live Document Signatory Placement Preview */}
-                <div className="lg:col-span-5">
-                  <div className="rounded-xl border border-slate-300 bg-white p-4 shadow-2xs">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-3">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                        Dispatch Slip Signatory Preview
-                      </span>
-                      <span className="text-[11px] font-semibold text-[#056839]">
-                        Transparent Overlay
-                      </span>
-                    </div>
-
-                    <div className="rounded-lg border border-dashed border-slate-300 bg-[#fcfcfc] px-4 py-5 text-center flex flex-col items-center justify-end min-h-[145px]">
-                      {sigProcessedDataUrl ? (
-                        <img
-                          src={sigProcessedDataUrl}
-                          alt="Signatory E-Signature Preview"
-                          className="h-14 max-w-[230px] object-contain -mb-3.5 relative z-10 pointer-events-none select-none"
-                        />
-                      ) : (
-                        <div className="h-12 flex items-center justify-center text-[11px] text-slate-400 italic mb-1">
-                          [Transparent .PNG Signature Overlaps Here]
-                        </div>
-                      )}
-                      <div className="font-bold uppercase tracking-wide text-xs text-slate-900 relative z-0">
-                        {(isGlobalAdmin ? sigOfficerName : currentOfficerFullName) || 'OFFICER NAME'}
-                      </div>
-                      <div className="text-[11px] text-slate-700 leading-snug mt-0.5">
-                        {isGlobalAdmin ? sigPosition : currentUser.position},{' '}
-                        {isGlobalAdmin ? sigOffice : currentUser.office}
-                      </div>
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-2.5 leading-relaxed">
-                      When clicking <strong>Recommending Approval</strong> or <strong>Approved by</strong> on a Dispatch Slip, this signature will be stamped directly above your printed name.
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Eligible Signatory Positions: <strong>DDG-FROO</strong>, <strong>ODDG-FROO EA</strong>, <strong>Cluster Directors</strong>, <strong>Regional Supervisors</strong>, and <strong>REU - Area Supervisors</strong>. Must be a <code>.png</code> image with transparent background.
                     </p>
                   </div>
                 </div>
-              </form>
-            </div>
+
+                <form onSubmit={handleSaveSignature} className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                  {/* Left Column: Signatory Details & PNG File Upload */}
+                  <div className="lg:col-span-7 space-y-3.5">
+                    {isTopSignatoryAdmin && (
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Select Signatory Staff Account (or enter manually)
+                        </label>
+                        <select
+                          value={selectedSignatoryAccountId}
+                          onChange={(e) => handleSelectSignatoryAccount(e.target.value)}
+                          className="w-full text-xs font-semibold bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839]"
+                        >
+                          <option value="CUSTOM_ENTRY">-- Custom / Manual Signatory Entry --</option>
+                          {eligibleSignatoryAccounts.map((acc) => (
+                            <option key={acc.id} value={acc.id}>
+                              {formatOfficialAccountName(acc)} — {acc.position} ({acc.office})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Signatory Full Name <span className="text-rose-500">*</span>
+                        </label>
+                        <input
+                          type="text"
+                          disabled={!isTopSignatoryAdmin}
+                          value={isTopSignatoryAdmin ? sigOfficerName : currentOfficerFullName}
+                          onChange={(e) => setSigOfficerName(e.target.value.toUpperCase())}
+                          placeholder="e.g. ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV"
+                          className={`w-full text-xs font-bold uppercase border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-[#056839] ${
+                            !isTopSignatoryAdmin ? 'bg-slate-100 text-slate-700 cursor-not-allowed' : 'bg-white text-slate-900'
+                          }`}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Official Position <span className="text-rose-500">*</span>
+                        </label>
+                        {isTopSignatoryAdmin ? (
+                          <select
+                            value={sigPosition}
+                            onChange={(e) => setSigPosition(e.target.value)}
+                            className="w-full text-xs font-medium bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839]"
+                          >
+                            {ELIGIBLE_SIGNATURE_POSITIONS.map((pos) => (
+                              <option key={pos} value={pos}>
+                                {pos}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            disabled
+                            value={currentUser.position}
+                            className="w-full text-xs font-semibold bg-slate-100 border border-slate-300 rounded-lg px-3 py-2 text-slate-700 cursor-not-allowed"
+                          />
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Office / Region / Cluster <span className="text-rose-500">*</span>
+                        </label>
+                        {isTopSignatoryAdmin ? (
+                          <select
+                            value={sigOffice}
+                            onChange={(e) => setSigOffice(e.target.value)}
+                            className="w-full text-xs font-medium bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839]"
+                          >
+                            {allOffices.map((off) => (
+                              <option key={off.id} value={off.code}>
+                                {off.shortLabel}
+                              </option>
+                            ))}
+                            <option value="North Luzon Cluster">North Luzon Cluster</option>
+                            <option value="South Luzon Cluster">South Luzon Cluster</option>
+                            <option value="Visayas Cluster">Visayas Cluster</option>
+                            <option value="Mindanao East Cluster">Mindanao East Cluster</option>
+                            <option value="Mindanao West Cluster">Mindanao West Cluster</option>
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            disabled
+                            value={currentUser.office}
+                            className="w-full text-xs font-semibold bg-slate-100 border border-slate-300 rounded-lg px-3 py-2 text-slate-700 cursor-not-allowed"
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    {/* PNG Upload Dropzone & Transparent Background Toggle */}
+                    <div className="p-3.5 rounded-xl bg-white border border-slate-300 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div>
+                          <label className="block text-xs font-bold text-slate-800">
+                            Signature Image File (.PNG, Transparent Background) <span className="text-rose-500">*</span>
+                          </label>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            {sigFileName
+                              ? `Selected: ${sigFileName}`
+                              : 'Select a .png file of the handwritten signature.'}
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/png,.png"
+                            onChange={handlePngFileChange}
+                            className="hidden"
+                            id="signature-png-upload-input"
+                          />
+                          <label
+                            htmlFor="signature-png-upload-input"
+                            className="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap"
+                          >
+                            <Upload className="w-3.5 h-3.5" />
+                            <span>Choose .PNG File</span>
+                          </label>
+                        </div>
+                      </div>
+
+                      <label className="flex items-center gap-2 pt-2 border-t border-slate-100 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={autoRemoveWhiteBg}
+                          onChange={(e) => setAutoRemoveWhiteBg(e.target.checked)}
+                          className="rounded border-slate-300 text-[#056839] focus:ring-[#056839]"
+                        />
+                        <Sparkles className="w-3.5 h-3.5 text-[#056839]" />
+                        <span className="text-xs font-semibold text-slate-700">
+                          Automatically strip white / light background (ensures clean transparent PNG overlay)
+                        </span>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2">
+                      {sigProcessedDataUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSigRawDataUrl('');
+                            setSigProcessedDataUrl('');
+                            setSigFileName('');
+                            if (fileInputRef.current) fileInputRef.current.value = '';
+                          }}
+                          className="px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+                        >
+                          Clear Image
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={isSaving || !sigProcessedDataUrl}
+                        className="px-4 py-2 text-xs font-bold text-white bg-[#056839] hover:bg-[#04522d] rounded-lg shadow-2xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>Save Official E-Signature</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Right Column: Live Document Signatory Placement Preview */}
+                  <div className="lg:col-span-5">
+                    <div className="rounded-xl border border-slate-300 bg-white p-4 shadow-2xs">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2 mb-3">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                          Dispatch Slip Signatory Preview
+                        </span>
+                        <span className="text-[11px] font-semibold text-[#056839]">
+                          Transparent Overlay
+                        </span>
+                      </div>
+
+                      <div className="rounded-lg border border-dashed border-slate-300 bg-[#fcfcfc] px-4 py-5 text-center flex flex-col items-center justify-end min-h-[145px]">
+                        {sigProcessedDataUrl ? (
+                          <img
+                            src={sigProcessedDataUrl}
+                            alt="Signatory E-Signature Preview"
+                            className="h-14 max-w-[230px] object-contain -mb-3.5 relative z-10 pointer-events-none select-none"
+                          />
+                        ) : (
+                          <div className="h-12 flex items-center justify-center text-[11px] text-slate-400 italic mb-1">
+                            [Transparent .PNG Signature Overlaps Here]
+                          </div>
+                        )}
+                        <div className="font-bold uppercase tracking-wide text-xs text-slate-900 relative z-0">
+                          {(isTopSignatoryAdmin ? sigOfficerName : currentOfficerFullName) || 'OFFICER NAME'}
+                        </div>
+                        <div className="text-[11px] text-slate-700 leading-snug mt-0.5">
+                          {isTopSignatoryAdmin ? sigPosition : currentUser.position},{' '}
+                          {isTopSignatoryAdmin ? sigOffice : currentUser.office}
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-2.5 leading-relaxed">
+                        When clicking <strong>Recommending Approval</strong> or <strong>Approved by</strong> on a Dispatch Slip, this signature will be stamped directly above your printed name.
+                      </p>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            ) : (
+              <div className="p-4 sm:p-5 border-b border-slate-200 bg-amber-50/70 flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="text-xs text-amber-950">
+                  <span className="font-bold">Signatory Authority Required:</span> Your current position (<strong>{currentUser.position}</strong>) does not have dispatch signatory capacity. Only <strong>Deputy Director General (DDG-FROO)</strong>, <strong>ODDG-FROO EA</strong>, <strong>Cluster Directors</strong>, <strong>Regional Supervisors</strong>, and <strong>REU - Area Supervisors</strong> can upload or manage dispatch e-signatures.
+                </div>
+              </div>
+            )}
 
             {/* Registered E-Signatures Directory Table */}
             <div className="overflow-x-auto">

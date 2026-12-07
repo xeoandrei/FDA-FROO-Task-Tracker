@@ -9,7 +9,7 @@ export type UserRole =
 export type UserPosition =
   | 'IT Developer'
   | 'Deputy Director General (DDG-FROO)'
-  | 'ODDG FROO EA'
+  | 'ODDG-FROO EA'
   | 'ODDG-FROO Staff'
   | 'Cluster Director'
   | 'Regional Supervisor'
