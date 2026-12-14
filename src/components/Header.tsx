@@ -3,7 +3,6 @@ import {
   Plus,
   Building2,
   BarChart3,
-  Download,
   ShieldCheck,
   Users,
   LogOut,
@@ -15,6 +14,7 @@ import {
   ClipboardList,
   Settings,
   Car,
+  CalendarDays,
 } from 'lucide-react';
 import { UserAccount } from '../types/auth';
 import { WorkspaceModuleType } from '../types/doctrack';
@@ -26,7 +26,6 @@ interface HeaderProps {
   onOpenUserManagement: () => void;
   onOpenSystemLogs: () => void;
   onOpenRegionalOverview: () => void;
-  onExportCsv: () => void;
   selectedRegionFilter: string;
   onSelectRegionFilter: (region: string) => void;
   allowedRegions?: string[];
@@ -46,7 +45,6 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenUserManagement,
   onOpenSystemLogs,
   onOpenRegionalOverview,
-  onExportCsv,
   selectedRegionFilter,
   onSelectRegionFilter,
   scopeLabel,
@@ -213,20 +211,11 @@ export const Header: React.FC<HeaderProps> = ({
                 </p>
               </div>
 
-              {/* Right Action buttons — Create Task emphasized */}
-              <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-                <button
-                  onClick={onExportCsv}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900 rounded-lg transition cursor-pointer"
-                  title="Export filtered tasks to CSV"
-                >
-                  <Download className="w-3.5 h-3.5 text-slate-500" />
-                  <span className="hidden sm:inline">Export CSV</span>
-                </button>
-
+              {/* Sole Primary Header Action — Create Task */}
+              <div className="flex items-center shrink-0">
                 <button
                   onClick={onCreateTask}
-                  className="inline-flex items-center justify-center gap-2 bg-[#056839] hover:bg-[#04522d] text-white font-bold px-5 py-2.5 rounded-xl shadow-sm transition hover:shadow-md focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2 active:scale-[0.99] cursor-pointer text-sm"
+                  className="inline-flex items-center justify-center gap-2 bg-[#056839] hover:bg-[#04522d] text-white font-bold px-5 py-2.5 rounded-xl shadow-sm transition hover:shadow-md focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2 active:scale-[0.99] cursor-pointer text-sm whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4 stroke-[2.5]" />
                   <span>Create Task</span>
@@ -467,6 +456,30 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
                   <button
                     type="button"
+                    onClick={() => runMobileMenuAction(() => onSelectWorkspaceModule('CALENDAR'))}
+                    className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between text-xs font-semibold transition cursor-pointer ${
+                      activeWorkspaceModule === 'CALENDAR'
+                        ? 'bg-[#056839] text-white border-[#056839] shadow-2xs'
+                        : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <CalendarDays
+                        className={`w-4 h-4 ${
+                          activeWorkspaceModule === 'CALENDAR' ? 'text-emerald-200' : 'text-[#056839]'
+                        }`}
+                      />
+                      <span>Activity Calendar</span>
+                    </span>
+                    <ChevronRight
+                      className={`w-4 h-4 ${
+                        activeWorkspaceModule === 'CALENDAR' ? 'text-emerald-200' : 'text-slate-400'
+                      }`}
+                    />
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => runMobileMenuAction(() => onSelectWorkspaceModule('TASKS'))}
                     className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border flex items-center justify-between text-xs font-semibold transition cursor-pointer ${
                       activeWorkspaceModule === 'TASKS'
@@ -480,7 +493,7 @@ export const Header: React.FC<HeaderProps> = ({
                           activeWorkspaceModule === 'TASKS' ? 'text-emerald-200' : 'text-[#056839]'
                         }`}
                       />
-                      <span>FROO Task Tracker</span>
+                      <span>Task Tracker</span>
                     </span>
                     <ChevronRight
                       className={`w-4 h-4 ${
@@ -616,18 +629,6 @@ export const Header: React.FC<HeaderProps> = ({
                   <span className="flex items-center gap-2.5">
                     <BarChart3 className="w-4 h-4 text-slate-600" />
                     <span>Regional Workload</span>
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-slate-400" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => runMobileMenuAction(onExportCsv)}
-                  className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-800 transition cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Download className="w-4 h-4 text-slate-600" />
-                    <span>Export Tasks to CSV</span>
                   </span>
                   <ChevronRight className="w-4 h-4 text-slate-400" />
                 </button>

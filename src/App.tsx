@@ -10,7 +10,6 @@ import {
   getStoredTasks,
   saveStoredTasks,
   resetStoredTasks,
-  exportTasksToCsv,
   formatDateTime,
 } from './utils/storage';
 import {
@@ -42,6 +41,7 @@ import { WorkspaceSidebar } from './components/WorkspaceSidebar';
 import { FisDoctrackModule } from './components/FisDoctrackModule';
 import { SystemConfigModule } from './components/SystemConfigModule';
 import { RegionalConfigModule } from './components/RegionalConfigModule';
+import { ActivityCalendarModule } from './components/ActivityCalendarModule';
 import { WorkspaceModuleType, FisConnectionMode } from './types/doctrack';
 import { useSystemConfig, saveStoredSystemConfig } from './utils/systemConfigStorage';
 import { saveStoredRegionalConfig } from './utils/regionalConfigStorage';
@@ -80,8 +80,8 @@ export default function App() {
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
   const [selectedTask, setSelectedTask] = useState<Task | null>(null);
 
-  // Workspace module state
-  const [activeWorkspaceModule, setActiveWorkspaceModule] = useState<WorkspaceModuleType>('TASKS');
+  // Workspace module state (Activity Calendar is the default home screen for all users)
+  const [activeWorkspaceModule, setActiveWorkspaceModule] = useState<WorkspaceModuleType>('CALENDAR');
   const [fisConnectionMode, setFisConnectionMode] = useState<FisConnectionMode>('LOCAL_TEST');
 
   // Task views state (Defaults to 'MY_TASKS' per user specification)
@@ -378,20 +378,7 @@ export default function App() {
     setSessionLogoutReason(null);
     setCurrentUserState(user);
     setActiveView('MY_TASKS');
-    const userCanRegionalConfig =
-      user.role === 'SUPERADMIN' ||
-      user.role === 'ADMIN' ||
-      user.role === 'CLUSTER_DIRECTOR' ||
-      user.role === 'REGIONAL_SUPERVISOR';
-    if (
-      user.role !== 'SUPERADMIN' &&
-      user.role !== 'ADMIN' &&
-      activeWorkspaceModule === 'SYSTEM_CONFIG'
-    ) {
-      setActiveWorkspaceModule('TASKS');
-    } else if (!userCanRegionalConfig && activeWorkspaceModule === 'REGIONAL_CONFIG') {
-      setActiveWorkspaceModule('TASKS');
-    }
+    setActiveWorkspaceModule('CALENDAR');
     showToast(`Welcome back, ${user.firstName} ${user.lastName}! Access granted.`);
 
     // Fetch fresh task and user list with the authenticated token
@@ -805,7 +792,6 @@ export default function App() {
         onOpenSystemLogs={() => setIsSystemLogsOpen(true)}
         onOpenRegionalOverview={() => setIsRegionalOverviewOpen(true)}
         onOpenChangePassword={() => setIsChangePasswordOpen(true)}
-        onExportCsv={() => exportTasksToCsv(filteredTasks)}
         selectedRegionFilter={selectedRegion}
         onSelectRegionFilter={setSelectedRegion}
         allowedRegions={allowedRegions}
@@ -846,6 +832,22 @@ export default function App() {
               allowedRegions={allowedRegions}
               allStaffUsers={allStaffUsers}
               onShowToast={showToast}
+            />
+          ) : activeWorkspaceModule === 'CALENDAR' ? (
+            <ActivityCalendarModule
+              tasks={jurisdictionTasks}
+              currentUser={currentUser}
+              allowedRegions={allowedRegions}
+              selectedRegionFilter={selectedRegion}
+              onSelectRegionFilter={setSelectedRegion}
+              onSelectTask={(task) => setSelectedTask(task)}
+              onCreateTask={() => setIsCreateModalOpen(true)}
+              tasksToReceiveCount={tasksToReceive.length}
+              onNavigateToTasks={(view, status = 'All') => {
+                setActiveWorkspaceModule('TASKS');
+                setActiveView(view);
+                setSelectedStatus(status);
+              }}
             />
           ) : activeWorkspaceModule === 'FIS_DOCTRACK' ? (
             <FisDoctrackModule
@@ -1010,7 +1012,9 @@ export default function App() {
 
       {/* Mobile Fixed Thumb-Zone Bottom Navigation (< 768px) */}
       <MobileBottomNav
+        activeWorkspaceModule={activeWorkspaceModule}
         activeView={activeView}
+        onSelectCalendar={() => setActiveWorkspaceModule('CALENDAR')}
         onSelectView={(v) => {
           setActiveWorkspaceModule('TASKS');
           setActiveView(v);
@@ -1019,7 +1023,6 @@ export default function App() {
         onCreateTask={() => setIsCreateModalOpen(true)}
         myTasksCount={myTasks.length}
         tasksToReceiveCount={tasksToReceive.length}
-        allTasksCount={allTasks.length}
       />
     </div>
   );

@@ -9,6 +9,7 @@ import {
   Users,
   ShieldCheck,
   BarChart3,
+  CalendarDays,
 } from 'lucide-react';
 import { WorkspaceModuleType, FisConnectionMode } from '../types/doctrack';
 
@@ -84,9 +85,35 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         </button>
       </div>
 
-      {/* Primary Workspace Navigation */}
+      {/* Primary Workspace Navigation (Activity Calendar First as Default Home) */}
       <nav className="p-2.5 space-y-1">
-        {/* 1. Task Tracker */}
+        {/* 1. Activity Calendar (Default Home) */}
+        <button
+          type="button"
+          onClick={() => onSelectModule('CALENDAR')}
+          title="Activity Calendar"
+          className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-left text-xs font-semibold transition cursor-pointer border ${
+            activeModule === 'CALENDAR'
+              ? 'bg-emerald-50/90 text-[#056839] border-emerald-200 shadow-2xs'
+              : 'bg-white text-slate-700 border-transparent hover:bg-slate-50 hover:text-slate-900'
+          } ${isCollapsed ? 'justify-center px-0' : ''}`}
+        >
+          <div
+            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+              activeModule === 'CALENDAR'
+                ? 'bg-[#056839] text-white'
+                : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            <CalendarDays className="w-4 h-4" />
+          </div>
+
+          {!isCollapsed && (
+            <span className="flex-1 min-w-0 truncate font-bold">Activity Calendar</span>
+          )}
+        </button>
+
+        {/* 2. Task Tracker */}
         <button
           type="button"
           onClick={() => onSelectModule('TASKS')}
@@ -123,7 +150,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           )}
         </button>
 
-        {/* 2. DTN Integration */}
+        {/* 3. DTN Integration */}
         <button
           type="button"
           onClick={() => onSelectModule('FIS_DOCTRACK')}
@@ -149,7 +176,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           )}
         </button>
 
-        {/* 3. Regional Configuration */}
+        {/* 4. Regional Configuration */}
         {canAccessRegionalConfig && (
           <button
             type="button"
@@ -177,7 +204,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           </button>
         )}
 
-        {/* 4. System Configuration */}
+        {/* 5. System Configuration */}
         {isSuperAdmin && (
           <button
             type="button"
@@ -208,7 +235,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
         {/* Divider for Oversight & Administration */}
         <div className="my-2 border-t border-slate-100" />
 
-        {/* 5. Regional Workload */}
+        {/* 6. Regional Workload */}
         {onOpenRegionalOverview && (
           <button
             type="button"
@@ -228,7 +255,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           </button>
         )}
 
-        {/* 6. Users & Access (Admin & Superadmin) */}
+        {/* 7. Users & Access (Admin & Superadmin) */}
         {isSuperAdmin && onOpenUserManagement && (
           <button
             type="button"
@@ -260,7 +287,7 @@ export const WorkspaceSidebar: React.FC<WorkspaceSidebarProps> = ({
           </button>
         )}
 
-        {/* 7. Audit Logs (Admin & Superadmin) */}
+        {/* 8. Audit Logs (Admin & Superadmin) */}
         {isSuperAdmin && onOpenSystemLogs && (
           <button
             type="button"
