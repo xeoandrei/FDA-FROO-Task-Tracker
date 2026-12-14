@@ -7,6 +7,7 @@ import { formatDateTime } from '../utils/storage';
 import { getStoredUsers } from '../utils/authStorage';
 import { useSystemConfig } from '../utils/systemConfigStorage';
 import { doesRegionMatch } from '../utils/taskAuthorization';
+import { getOfficeSortIndex, sortStaffByOffice } from '../utils/regionalConfigStorage';
 
 interface CreateTaskModalProps {
   isOpen: boolean;
@@ -31,40 +32,39 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
     ? `${currentUser.firstName} ${currentUser.lastName}`
     : currentPersona?.name || 'Authorized Officer';
   const creatorOffice = currentUser?.office || currentPersona?.officeName || 'ODDG-FROO';
-  const shortCreatorAlias = currentUser
-    ? `${currentUser.firstName.trim().charAt(0).toUpperCase()}. ${currentUser.lastName.trim()}`
-    : creatorName;
 
   const [systemConfig] = useSystemConfig();
   const dynamicCategories = systemConfig.categories?.length ? systemConfig.categories : CATEGORIES;
   const dynamicOrigins = systemConfig.origins?.length ? systemConfig.origins : ORIGINS;
   const dynamicOffices = systemConfig.offices?.length ? systemConfig.offices : FROO_OFFICES;
 
-  // Available Regions / Offices based on jurisdiction (strictly matched so Region 1 never matches Region 10..13)
-  const availableOffices = allowedRegions && allowedRegions.length > 0
+  // Available Regions / Offices based on jurisdiction, sorted: ODDG-FROO -> NLC -> SLC -> VC -> MEC -> MWC
+  const availableOffices = (allowedRegions && allowedRegions.length > 0
     ? dynamicOffices.filter((o) =>
         allowedRegions.some(
           (ar) => doesRegionMatch(o.code, ar) || doesRegionMatch(o.name, ar)
         )
       )
-    : dynamicOffices;
+    : [...dynamicOffices]
+  ).sort((a, b) => getOfficeSortIndex(a.code || a.name) - getOfficeSortIndex(b.code || b.name));
 
-  // Staff users list for Assigned To multi-select (scoped to allowedRegions for Cluster Directors & Regional Staff)
+  // Staff users list for Assigned To multi-select, sorted by office: ODDG-FROO -> NLC -> SLC -> VC -> MEC -> MWC
   const staffList = allStaffUsers && allStaffUsers.length > 0 ? allStaffUsers : getStoredUsers();
   const isGlobalAdmin = currentUser?.role === 'SUPERADMIN' || currentUser?.role === 'ADMIN';
-  const activeStaff = staffList.filter((u) => {
-    const isActive = u.status === 'active' || (!u.status && u.status !== 'deactivated');
-    if (!isActive) return false;
-    if (isGlobalAdmin || !allowedRegions || allowedRegions.length === 0) return true;
-    return (
-      allowedRegions.some((ar) => doesRegionMatch(u.office, ar)) ||
-      (currentUser?.office ? doesRegionMatch(u.office, currentUser.office) : false)
-    );
-  });
+  const activeStaff = sortStaffByOffice(
+    staffList.filter((u) => {
+      const isActive = u.status === 'active' || (!u.status && u.status !== 'deactivated');
+      if (!isActive) return false;
+      if (isGlobalAdmin || !allowedRegions || allowedRegions.length === 0) return true;
+      return (
+        allowedRegions.some((ar) => doesRegionMatch(u.office, ar)) ||
+        (currentUser?.office ? doesRegionMatch(u.office, currentUser.office) : false)
+      );
+    })
+  );
 
   const [dtn, setDtn] = useState('');
   const [isDtnNa, setIsDtnNa] = useState(false);
-  const [syncToFis, setSyncToFis] = useState(true);
   const [taskTitle, setTaskTitle] = useState('');
   const [category, setCategory] = useState(dynamicCategories[0] || CATEGORIES[0]);
   const [origin, setOrigin] = useState(dynamicOrigins[0] || 'FROO');
@@ -174,7 +174,6 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
     const assignedToCombined = selectedAssignees.join(', ');
     const newId = `FROO-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
     const todayFormatted = formatDateTime(new Date());
-    const shouldWriteFis = !isDtnNa && /^\d{14}$/.test(finalDtn) && syncToFis;
     const initialNoteBase = description.trim()
       ? `Direct task assignment: ${description.trim().slice(0, 100)}`
       : 'Initial task endorsement';
@@ -206,18 +205,17 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
           actor: creatorName,
           actorOffice: creatorOffice,
           date: todayFormatted,
-          notes: shouldWriteFis ? `${initialNoteBase} • [Logged to FDA FIS Doctrack]` : initialNoteBase,
+          notes: initialNoteBase,
         },
       ],
     };
 
-    onCreate(newTask, shouldWriteFis);
+    onCreate(newTask, false);
     onClose();
 
     // Reset state
     setDtn('');
     setIsDtnNa(false);
-    setSyncToFis(true);
     setTaskTitle('');
     setSelectedAssignees([]);
     setAssigneeSearchQuery('');
@@ -311,26 +309,6 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
                 ? 'DTN marked as N/A (Not Applicable) for this task.'
                 : 'Locked to 14 numeric digits per official FDA Philippines document tracking system, or check N/A if none.'}
             </p>
-
-            {/* Automatic FIS Doctrack Logging Option when DTN is entered */}
-            {!isDtnNa && (
-              <label className="mt-2 flex items-start gap-2.5 p-2.5 rounded-xl bg-emerald-50/90 border border-emerald-200 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={syncToFis}
-                  onChange={(e) => setSyncToFis(e.target.checked)}
-                  className="mt-0.5 rounded border-emerald-300 text-[#056839] focus:ring-[#056839] w-3.5 h-3.5 cursor-pointer shrink-0"
-                />
-                <div className="text-[11px] text-emerald-950 leading-snug">
-                  <span className="font-bold text-[#056839] block">
-                    Automatically write initial task endorsement log to FDA FIS (doctrack.fda.gov.ph)
-                  </span>
-                  <span className="text-[10.5px] text-emerald-800 block mt-0.5">
-                    Format: <code className="font-mono">[Endorsement] — Remarks by: {shortCreatorAlias} ({creatorOffice} | via FROO Tracker)</code>
-                  </span>
-                </div>
-              </label>
-            )}
           </div>
 
           {/* Task Title */}

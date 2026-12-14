@@ -389,8 +389,8 @@ router.post('/', authenticateToken, async (req: AuthenticatedRequest, res) => {
 
     let initialActivityNotes = `Task assigned to ${assignedNamesString || 'Staff'}. DTN: ${finalDtn}`;
 
-    // Automatically write initial task assignment log to FDA FIS if syncToFis is enabled and DTN is 14 digits
-    if (syncToFis !== false && /^[0-9]{14}$/.test(finalDtn)) {
+    // Write initial task assignment log to FDA FIS only if explicitly requested and DTN is 14 digits
+    if (syncToFis === true && /^[0-9]{14}$/.test(finalDtn)) {
       try {
         const fisRes = await writeSingleTaskActivityToFis({
           dtn: finalDtn,

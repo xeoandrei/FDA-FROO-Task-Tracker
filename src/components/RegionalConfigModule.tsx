@@ -28,6 +28,7 @@ import {
   ELIGIBLE_SIGNATURE_POSITIONS,
   formatVehicleDispatchLabel,
   getRegionSortIndex,
+  normalizeCanonicalPositionTitle,
 } from '../utils/regionalConfigStorage';
 import { doesRegionMatch, resolveUserClusterCode } from '../utils/taskAuthorization';
 import { getClusterForRegion } from '../data/clusters';
@@ -152,15 +153,15 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
   const isClusterDirector = currentUser.role === 'CLUSTER_DIRECTOR';
   const isRegionalSupervisor = currentUser.role === 'REGIONAL_SUPERVISOR';
 
-  const normalizedCurrentPos = String(currentUser.position || '').trim().toLowerCase();
+  const normalizedCurrentPos = normalizeCanonicalPositionTitle(currentUser.position).toLowerCase();
+  const isSelfSignatoryPosition = ELIGIBLE_SIGNATURE_POSITIONS.some(
+    (ep) => ep.toLowerCase() === normalizedCurrentPos
+  );
   const isTopSignatoryAdmin =
     currentUser.role === 'SUPERADMIN' ||
-    normalizedCurrentPos === 'deputy director general (ddg-froo)' ||
-    normalizedCurrentPos === 'oddg-froo ea' ||
-    normalizedCurrentPos === 'oddg froo ea';
-  const isEligibleSignatoryUser =
-    isTopSignatoryAdmin ||
-    ELIGIBLE_SIGNATURE_POSITIONS.some((ep) => ep.toLowerCase() === normalizedCurrentPos);
+    normalizedCurrentPos === 'deputy director general, froo' ||
+    normalizedCurrentPos === 'oddg-froo ea';
+  const isEligibleSignatoryUser = isTopSignatoryAdmin || isSelfSignatoryPosition;
 
   const allOffices = systemConfig.offices?.length ? systemConfig.offices : FROO_OFFICES;
 
@@ -207,24 +208,30 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
   const [editingDriver, setEditingDriver] = useState<RegionalDriverItem | null>(null);
   const [editingVehicle, setEditingVehicle] = useState<RegionalVehicleItem | null>(null);
 
-  // E-Signature Form States
+  // E-Signature Form States (Only pre-fill own identity if logged-in user holds a signatory position)
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const currentOfficerFullName = useMemo(() => formatOfficialAccountName(currentUser), [currentUser]);
   const [selectedSignatoryAccountId, setSelectedSignatoryAccountId] = useState<string>(() =>
-    currentUser.id
+    isSelfSignatoryPosition ? currentUser.id : 'CUSTOM_ENTRY'
   );
-  const [sigOfficerName, setSigOfficerName] = useState<string>(() => currentOfficerFullName);
+  const [sigOfficerName, setSigOfficerName] = useState<string>(() =>
+    isSelfSignatoryPosition ? currentOfficerFullName : ''
+  );
   const [sigPosition, setSigPosition] = useState<string>(() =>
-    ELIGIBLE_SIGNATURE_POSITIONS.includes(currentUser.position)
-      ? currentUser.position
+    isSelfSignatoryPosition
+      ? normalizeCanonicalPositionTitle(currentUser.position)
       : isClusterDirector
       ? 'Cluster Director'
       : isRegionalSupervisor
       ? 'Regional Supervisor'
-      : 'Deputy Director General (DDG-FROO)'
+      : 'Deputy Director General, FROO'
   );
-  const [sigOffice, setSigOffice] = useState<string>(() => currentUser.office || defaultAssignedRegion);
-  const [sigUserEmail, setSigUserEmail] = useState<string>(() => currentUser.email);
+  const [sigOffice, setSigOffice] = useState<string>(() =>
+    isSelfSignatoryPosition ? currentUser.office || defaultAssignedRegion : 'ODDG-FROO'
+  );
+  const [sigUserEmail, setSigUserEmail] = useState<string>(() =>
+    isSelfSignatoryPosition ? currentUser.email : ''
+  );
   const [sigRawDataUrl, setSigRawDataUrl] = useState<string>('');
   const [sigProcessedDataUrl, setSigProcessedDataUrl] = useState<string>('');
   const [autoRemoveWhiteBg, setAutoRemoveWhiteBg] = useState<boolean>(true);
@@ -235,11 +242,9 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
     return staffUsers
       .filter((u) => {
         if (u.status === 'deactivated') return false;
-        const pos = String(u.position || '').trim().toLowerCase();
+        const pos = normalizeCanonicalPositionTitle(u.position).toLowerCase();
         if (pos === 'oddg-froo staff') return false;
-        return ELIGIBLE_SIGNATURE_POSITIONS.some(
-          (ep) => ep.toLowerCase() === pos || (ep === 'ODDG-FROO EA' && pos === 'oddg froo ea')
-        );
+        return ELIGIBLE_SIGNATURE_POSITIONS.some((ep) => ep.toLowerCase() === pos);
       })
       .sort((a, b) => {
         const regDiff = getRegionSortIndex(a.office) - getRegionSortIndex(b.office);
@@ -696,13 +701,17 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
   const handleSelectSignatoryAccount = (accountId: string) => {
     setSelectedSignatoryAccountId(accountId);
     if (accountId === 'CUSTOM_ENTRY') {
+      setSigOfficerName('');
+      setSigUserEmail('');
+      setSigRawDataUrl('');
+      setSigProcessedDataUrl('');
       return;
     }
     const foundUser = staffUsers.find((u) => u.id === accountId);
     if (foundUser) {
       const formattedName = formatOfficialAccountName(foundUser);
       setSigOfficerName(formattedName);
-      setSigPosition(foundUser.position);
+      setSigPosition(normalizeCanonicalPositionTitle(foundUser.position));
       setSigOffice(foundUser.office);
       setSigUserEmail(foundUser.email);
 
@@ -1522,7 +1531,7 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
                       </span>
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Eligible Signatory Positions: <strong>DDG-FROO</strong>, <strong>ODDG-FROO EA</strong>, <strong>Cluster Directors</strong>, <strong>Regional Supervisors</strong>, and <strong>REU - Area Supervisors</strong>. Must be a <code>.png</code> image with transparent background.
+                      Eligible Signatory Positions: <strong>Deputy Director General, FROO</strong>, <strong>ODDG-FROO EA</strong>, <strong>Cluster Directors</strong>, <strong>Regional Supervisors</strong>, and <strong>REU - Area Supervisors</strong>. Must be a <code>.png</code> image with transparent background.
                     </p>
                   </div>
                 </div>
@@ -1540,10 +1549,10 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
                           onChange={(e) => handleSelectSignatoryAccount(e.target.value)}
                           className="w-full text-xs font-semibold bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-800 focus:outline-none focus:border-[#056839]"
                         >
-                          <option value="CUSTOM_ENTRY">-- Custom / Manual Signatory Entry --</option>
+                          <option value="CUSTOM_ENTRY">-- Select Signatory Account or Enter Manually --</option>
                           {eligibleSignatoryAccounts.map((acc) => (
                             <option key={acc.id} value={acc.id}>
-                              {formatOfficialAccountName(acc)} — {acc.position} ({acc.office})
+                              {formatOfficialAccountName(acc)} — {normalizeCanonicalPositionTitle(acc.position)} ({acc.office})
                             </option>
                           ))}
                         </select>
@@ -1560,7 +1569,7 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
                           disabled={!isTopSignatoryAdmin}
                           value={isTopSignatoryAdmin ? sigOfficerName : currentOfficerFullName}
                           onChange={(e) => setSigOfficerName(e.target.value.toUpperCase())}
-                          placeholder="e.g. ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV"
+                          placeholder="e.g. JUAN P. DELA CRUZ"
                           className={`w-full text-xs font-bold uppercase border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:border-[#056839] ${
                             !isTopSignatoryAdmin ? 'bg-slate-100 text-slate-700 cursor-not-allowed' : 'bg-white text-slate-900'
                           }`}
@@ -1723,15 +1732,23 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
                           </div>
                         )}
                         <div className="font-bold uppercase tracking-wide text-xs text-slate-900 relative z-0">
-                          {(isTopSignatoryAdmin ? sigOfficerName : currentOfficerFullName) || 'OFFICER NAME'}
+                          {(isTopSignatoryAdmin ? sigOfficerName : currentOfficerFullName) || 'SIGNATORY FULL NAME'}
                         </div>
                         <div className="text-[11px] text-slate-700 leading-snug mt-0.5">
-                          {isTopSignatoryAdmin ? sigPosition : currentUser.position},{' '}
-                          {isTopSignatoryAdmin ? sigOffice : currentUser.office}
+                          {(() => {
+                            const previewPos = normalizeCanonicalPositionTitle(
+                              isTopSignatoryAdmin ? sigPosition : currentUser.position
+                            );
+                            const previewOff = isTopSignatoryAdmin ? sigOffice : currentUser.office;
+                            if (previewPos === 'Deputy Director General, FROO') {
+                              return previewPos;
+                            }
+                            return `${previewPos}, ${previewOff}`;
+                          })()}
                         </div>
                       </div>
                       <p className="text-[11px] text-slate-500 mt-2.5 leading-relaxed">
-                        When clicking <strong>Recommending Approval</strong> or <strong>Approved by</strong> on a Dispatch Slip, this signature will be stamped directly above your printed name.
+                        When clicking <strong>Recommending Approval</strong> or <strong>Approved by</strong> on a Dispatch Slip, this signature will be stamped directly above the printed name.
                       </p>
                     </div>
                   </div>
@@ -1741,7 +1758,7 @@ export const RegionalConfigModule: React.FC<RegionalConfigModuleProps> = ({
               <div className="p-4 sm:p-5 border-b border-slate-200 bg-amber-50/70 flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                 <div className="text-xs text-amber-950">
-                  <span className="font-bold">Signatory Authority Required:</span> Your current position (<strong>{currentUser.position}</strong>) does not have dispatch signatory capacity. Only <strong>Deputy Director General (DDG-FROO)</strong>, <strong>ODDG-FROO EA</strong>, <strong>Cluster Directors</strong>, <strong>Regional Supervisors</strong>, and <strong>REU - Area Supervisors</strong> can upload or manage dispatch e-signatures.
+                  <span className="font-bold">Signatory Authority Required:</span> Your current position (<strong>{normalizeCanonicalPositionTitle(currentUser.position)}</strong>) does not have dispatch signatory capacity. Only <strong>Deputy Director General, FROO</strong>, <strong>ODDG-FROO EA</strong>, <strong>Cluster Directors</strong>, <strong>Regional Supervisors</strong>, and <strong>REU - Area Supervisors</strong> can upload or manage dispatch e-signatures.
                 </div>
               </div>
             )}

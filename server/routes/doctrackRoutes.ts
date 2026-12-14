@@ -197,7 +197,7 @@ router.post('/bulk-upload', authenticateToken, async (req: AuthenticatedRequest,
     }
 
     const defaultAlias = formatShortAttributionName(user.firstName, user.lastName);
-    const effectiveAlias = String(customAlias || '').trim() || defaultAlias;
+    const effectiveAlias = defaultAlias;
     const officeCode = user.office || 'ODDG-FROO';
     const uploaderFullName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email;
 

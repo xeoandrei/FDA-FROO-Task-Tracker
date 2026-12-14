@@ -592,7 +592,7 @@ export default function App() {
   };
 
   // Task creation
-  const handleCreateTask = async (newTask: Task, syncToFis = true) => {
+  const handleCreateTask = async (newTask: Task, syncToFis = false) => {
     try {
       const created = await api.createTask({
         taskTitle: newTask.taskTitle,
@@ -826,6 +826,10 @@ export default function App() {
           fisConnectionMode={fisConnectionMode}
           isSuperAdmin={currentUser.role === 'SUPERADMIN' || currentUser.role === 'ADMIN'}
           canAccessRegionalConfig={canAccessRegionalConfig}
+          onOpenRegionalOverview={() => setIsRegionalOverviewOpen(true)}
+          onOpenUserManagement={() => setIsUserManagementOpen(true)}
+          onOpenSystemLogs={() => setIsSystemLogsOpen(true)}
+          pendingUsersCount={allStaffUsers.filter((u) => u.status === 'pending').length}
         />
 
         {/* Main Body */}

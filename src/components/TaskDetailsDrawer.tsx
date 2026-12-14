@@ -43,7 +43,7 @@ import { getRegionsForCluster, resolveUserClusterCode } from '../data/clusters';
 import { CreateDispatchModal } from './CreateDispatchModal';
 import { DispatchSlipPreviewModal } from './DispatchSlipPreviewModal';
 import { useSystemConfig } from '../utils/systemConfigStorage';
-import { useRegionalConfig, findSignatureForOfficer } from '../utils/regionalConfigStorage';
+import { useRegionalConfig, findSignatureForOfficer, sortStaffByOffice } from '../utils/regionalConfigStorage';
 import { api } from '../api/client';
 
 interface TaskDetailsDrawerProps {
@@ -471,8 +471,8 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
     (s) => s.toLowerCase() !== 'unassigned'
   );
 
-  const staffPool = (allStaffUsers && allStaffUsers.length > 0 ? allStaffUsers : getStoredUsers()).filter(
-    (u) => {
+  const staffPool = sortStaffByOffice(
+    (allStaffUsers && allStaffUsers.length > 0 ? allStaffUsers : getStoredUsers()).filter((u) => {
       if (u.status !== 'active') return false;
       if (!currentUser || currentUser.role === 'SUPERADMIN' || currentUser.role === 'ADMIN') {
         return true;
@@ -486,7 +486,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
       }
       // REGIONAL_SUPERVISOR or STANDARD staff: strictly scoped to their own Regional Field Office
       return doesRegionMatch(u.office, currentUser.office) || doesRegionMatch(task.region, u.office);
-    }
+    })
   );
 
   const isStaffAlreadyAssigned = (u: UserAccount) => {
@@ -689,6 +689,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
     const recommendedDone = isRecommendedSigned(slip);
     const isTopSignatoryAdmin =
       currentUser.role === 'SUPERADMIN' ||
+      userPosNorm === 'deputy director general, froo' ||
       userPosNorm === 'deputy director general (ddg-froo)' ||
       userPosNorm === 'ddg-froo' ||
       userPosNorm === 'oddg-froo ea' ||
@@ -714,7 +715,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
         canApproveFinal: canActOnOddg && recommendedDone,
         canDisapprove: canActOnOddg,
         reason: !canActOnOddg
-          ? 'Requires ODDG-FROO EA / Deputy Director General (DDG-FROO) authority'
+          ? 'Requires ODDG-FROO EA / Deputy Director General, FROO authority'
           : !recommendedDone
           ? 'Sequential signing: Recommending Approval must be signed first'
           : undefined,

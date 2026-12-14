@@ -143,29 +143,8 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             </div>
 
-            {/* User Account & Database Controls */}
+            {/* User Account Controls */}
             <div className="flex items-center gap-2 flex-wrap">
-              {/* Database Connectivity Indicator */}
-              <div
-                className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-medium border ${
-                  dbStatus === 'online'
-                    ? 'bg-emerald-900/80 text-emerald-200 border-emerald-500/50'
-                    : 'bg-emerald-950/60 text-emerald-300/80 border-emerald-700/50'
-                }`}
-                title={
-                  dbStatus === 'online'
-                    ? 'Connected to Express API & MySQL Database (froo_db on port 3307)'
-                    : 'Running in Local Storage Mode (Express API offline). Start Docker MySQL and run "npm run server" for live DB.'
-                }
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    dbStatus === 'online' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
-                  }`}
-                />
-                <span>{dbStatus === 'online' ? 'MySQL Live' : 'Local Mode'}</span>
-              </div>
-
               {currentUser ? (
                 <>
                   {/* User details badge */}
@@ -226,71 +205,30 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
-                <div className="flex items-center gap-2">
-                  <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-slate-900 tracking-tight">
-                    Field Regulatory Operations Office Tracker
-                  </h1>
-                  <span className="bg-emerald-100 text-[#056839] text-xs font-bold px-2.5 py-0.5 rounded-full border border-emerald-200">
-                    Official
-                  </span>
-                </div>
+                <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold text-slate-900 tracking-tight">
+                  Field Regulatory Operations Office Tracker
+                </h1>
                 <p className="text-sm text-slate-500 mt-1 max-w-3xl leading-relaxed">
                   Create, assign, monitor and manage operational tasks across FROO.
                 </p>
               </div>
 
-              {/* Right Action buttons */}
+              {/* Right Action buttons — Create Task emphasized */}
               <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
-                {isAdminOrSuper && (
-                  <>
-                    <button
-                      onClick={onOpenUserManagement}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg shadow-2xs transition cursor-pointer relative"
-                      title="Manage Staff Accounts"
-                    >
-                      <Users className="w-3.5 h-3.5 text-[#056839]" />
-                      <span>Users & Access</span>
-                      {pendingUsersCount > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-bold animate-pulse leading-none">
-                          {pendingUsersCount}
-                        </span>
-                      )}
-                    </button>
-
-                    <button
-                      onClick={onOpenSystemLogs}
-                      className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg shadow-2xs transition cursor-pointer"
-                      title="View Global System Audit Trail"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Audit Logs</span>
-                    </button>
-                  </>
-                )}
-
-                <button
-                  onClick={onOpenRegionalOverview}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg shadow-2xs transition cursor-pointer"
-                  title="Regional Workload Distribution"
-                >
-                  <BarChart3 className="w-3.5 h-3.5 text-slate-600" />
-                  <span className="hidden sm:inline">Regional Workload</span>
-                </button>
-
                 <button
                   onClick={onExportCsv}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg shadow-2xs transition cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-slate-600 bg-white border border-slate-200 hover:bg-slate-50 hover:text-slate-900 rounded-lg transition cursor-pointer"
                   title="Export filtered tasks to CSV"
                 >
-                  <Download className="w-3.5 h-3.5 text-slate-600" />
+                  <Download className="w-3.5 h-3.5 text-slate-500" />
                   <span className="hidden sm:inline">Export CSV</span>
                 </button>
 
                 <button
                   onClick={onCreateTask}
-                  className="inline-flex items-center justify-center gap-2 bg-[#056839] hover:bg-[#04522d] text-white font-semibold px-4 py-2 rounded-lg shadow-xs transition hover:shadow focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2 active:scale-[0.99] cursor-pointer text-xs"
+                  className="inline-flex items-center justify-center gap-2 bg-[#056839] hover:bg-[#04522d] text-white font-bold px-5 py-2.5 rounded-xl shadow-sm transition hover:shadow-md focus:outline-none focus:ring-2 focus:ring-emerald-600 focus:ring-offset-2 active:scale-[0.99] cursor-pointer text-sm"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-4 h-4 stroke-[2.5]" />
                   <span>Create Task</span>
                 </button>
               </div>
@@ -395,7 +333,7 @@ export const Header: React.FC<HeaderProps> = ({
                 <div className="min-w-0">
                   <div className="text-sm font-bold leading-tight truncate">FDA FROO Portal</div>
                   <div className="text-[11px] text-emerald-200 truncate">
-                    {dbStatus === 'online' ? 'MySQL Live' : 'Local Mode'}
+                    Food and Drug Administration
                   </div>
                 </div>
               </div>

@@ -313,6 +313,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
       finalOffice = FROO_CLUSTERS[newCluster].name;
       finalCluster = newCluster;
     } else if (
+      newPosition === 'Deputy Director General, FROO' ||
       newPosition === 'Deputy Director General (DDG-FROO)' ||
       newPosition === 'ODDG-FROO EA' ||
       newPosition === 'ODDG-FROO Staff'
@@ -1259,6 +1260,7 @@ export const UserManagementModal: React.FC<UserManagementModalProps> = ({
                       const nextPos = e.target.value as UserPosition;
                       setNewPosition(nextPos);
                       if (
+                        nextPos === 'Deputy Director General, FROO' ||
                         nextPos === 'Deputy Director General (DDG-FROO)' ||
                         nextPos === 'ODDG-FROO EA' ||
                         nextPos === 'ODDG-FROO Staff'

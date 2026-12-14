@@ -424,7 +424,15 @@ router.post('/login', async (req, res) => {
     const resolvedFirstName = isSuper ? 'Andrei Manuel' : userRow.first_name;
     const resolvedMiddleInitial = isSuper ? 'L.' : (userRow.middle_initial || '');
     const resolvedLastName = isSuper ? 'Delgado' : userRow.last_name;
-    const resolvedPosition = isSuper ? 'IT Developer' : userRow.position;
+    const rawLoginPos = String(userRow.position || '').trim();
+    const lowerLoginPos = rawLoginPos.toLowerCase();
+    const resolvedPosition = isSuper
+      ? 'IT Developer'
+      : lowerLoginPos === 'oddg froo ea'
+      ? 'ODDG-FROO EA'
+      : lowerLoginPos === 'deputy director general (ddg-froo)' || lowerLoginPos === 'ddg-froo'
+      ? 'Deputy Director General, FROO'
+      : rawLoginPos;
 
     // Build payload and token
     const tokenPayload = {
@@ -581,6 +589,15 @@ router.get('/me', authenticateToken, async (req: AuthenticatedRequest, res) => {
 
     const row = rows[0];
     const isSuper = row.id === 'usr-superadmin' || (row.email && row.email.toLowerCase() === 'amldelgado@fda.gov.ph');
+    const rawMePos = String(row.position || '').trim();
+    const lowerMePos = rawMePos.toLowerCase();
+    const resolvedMePosition = isSuper
+      ? 'IT Developer'
+      : lowerMePos === 'oddg froo ea'
+      ? 'ODDG-FROO EA'
+      : lowerMePos === 'deputy director general (ddg-froo)' || lowerMePos === 'ddg-froo'
+      ? 'Deputy Director General, FROO'
+      : rawMePos;
     const user = {
       id: row.id,
       username: row.username || row.email.split('@')[0],
@@ -588,7 +605,7 @@ router.get('/me', authenticateToken, async (req: AuthenticatedRequest, res) => {
       firstName: isSuper ? 'Andrei Manuel' : row.first_name,
       middleInitial: isSuper ? 'L.' : (row.middle_initial || ''),
       lastName: isSuper ? 'Delgado' : row.last_name,
-      position: isSuper ? 'IT Developer' : row.position,
+      position: resolvedMePosition,
       office: row.office_code,
       cluster: row.cluster_code,
       role: row.role_code,

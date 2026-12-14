@@ -25,6 +25,7 @@ export function determineRole(email: string, office: string, position: UserPosit
   // All accounts created with Office / Region ODDG-FROO or top ODDG positions will be Admin
   if (
     office === 'ODDG-FROO' ||
+    position === 'Deputy Director General, FROO' ||
     position === 'Deputy Director General (DDG-FROO)' ||
     position === 'ODDG-FROO EA' ||
     position === 'ODDG-FROO Staff'
@@ -76,10 +77,13 @@ export function getStoredUsers(): UserAccount[] {
       const normalized = deduplicateUsers(
         parsed.map((u: UserAccount) => {
           const isSuper = u.email.toLowerCase() === SUPERADMIN_EMAIL || u.id === 'usr-superadmin';
+          const rawPosLower = String(u.position || '').trim().toLowerCase();
           const normalizedPosition: UserPosition = isSuper
             ? 'IT Developer'
-            : String(u.position || '').trim().toLowerCase() === 'oddg froo ea'
+            : rawPosLower === 'oddg froo ea'
             ? 'ODDG-FROO EA'
+            : rawPosLower === 'deputy director general (ddg-froo)' || rawPosLower === 'ddg-froo'
+            ? 'Deputy Director General, FROO'
             : u.position;
           return {
             ...u,
@@ -119,9 +123,12 @@ export function saveStoredUsers(users: UserAccount[]): void {
     const normalized = deduplicateUsers(
       users.map((u) => {
         const isSuper = u.email.toLowerCase() === SUPERADMIN_EMAIL || u.id === 'usr-superadmin';
+        const rawPosLower = String(u.position || '').trim().toLowerCase();
         const normalizedPos: UserPosition =
-          String(u.position || '').trim().toLowerCase() === 'oddg froo ea'
+          rawPosLower === 'oddg froo ea'
             ? 'ODDG-FROO EA'
+            : rawPosLower === 'deputy director general (ddg-froo)' || rawPosLower === 'ddg-froo'
+            ? 'Deputy Director General, FROO'
             : u.position;
         return isSuper
           ? {

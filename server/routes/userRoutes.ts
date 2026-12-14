@@ -24,6 +24,16 @@ router.get('/', authenticateToken, async (_req, res) => {
         activeSess !== 'SIGNED_OUT' &&
         activeSess !== 'FORCED_LOGOUT';
 
+      const rawPos = String(r.position || '').trim();
+      const lowerPos = rawPos.toLowerCase();
+      const canonicalPosition = isSuper
+        ? 'IT Developer'
+        : lowerPos === 'oddg froo ea'
+        ? 'ODDG-FROO EA'
+        : lowerPos === 'deputy director general (ddg-froo)' || lowerPos === 'ddg-froo'
+        ? 'Deputy Director General, FROO'
+        : rawPos;
+
       return {
         id: r.id,
         username: r.username || r.email.split('@')[0],
@@ -31,7 +41,7 @@ router.get('/', authenticateToken, async (_req, res) => {
         firstName: isSuper ? 'Andrei Manuel' : r.first_name,
         middleInitial: isSuper ? 'L.' : (r.middle_initial || ''),
         lastName: isSuper ? 'Delgado' : r.last_name,
-        position: isSuper ? 'IT Developer' : r.position,
+        position: canonicalPosition,
         office: r.office_code,
         cluster: r.cluster_code,
         role: r.role_code,

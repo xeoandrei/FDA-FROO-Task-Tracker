@@ -77,9 +77,9 @@ router.post('/tasks/:taskId/dispatches', authenticateToken, async (req: Authenti
         driver || 'HANNIBAL C. ECOBEN',
         vehiclePlateNumber || 'AVANZA SAB 9141',
         recommendedBy?.name !== undefined ? recommendedBy.name : (initialStatus.includes('ODDG') ? 'JON JOSEPH H. MEDRANO' : ''),
-        recommendedBy?.title !== undefined ? recommendedBy.title : (initialStatus.includes('ODDG') ? 'Executive Assistant III, ODDG-FROO' : ''),
+        recommendedBy?.title !== undefined ? recommendedBy.title : (initialStatus.includes('ODDG') ? 'ODDG-FROO EA, ODDG-FROO' : ''),
         approvedBy?.name !== undefined ? approvedBy.name : (initialStatus.includes('ODDG') ? 'ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV' : ''),
-        approvedBy?.title !== undefined ? approvedBy.title : (initialStatus.includes('ODDG') ? 'Deputy Director General - Field Regulatory Operations Office' : ''),
+        approvedBy?.title !== undefined ? approvedBy.title : (initialStatus.includes('ODDG') ? 'Deputy Director General, FROO' : ''),
         initialStatus,
         validActorId,
       ]

@@ -32,6 +32,86 @@ export function getRegionSortIndex(region: string): number {
   return idx === -1 ? 999 : idx;
 }
 
+/**
+ * Canonical FROO Office Sort Order starting from ODDG-FROO, followed by Clusters & their RFOs:
+ * ODDG-FROO -> NLC (CD, R1, R2, R3, CAR) -> SLC (CD, R4A, R4B, NCR, R5) -> VC (CD, R6, R7, R8)
+ * -> Mindanao East / MEC (CD, R10, R11, R13) -> Mindanao West / MWC (CD, R9, R12/BARMM) -> Central Offices
+ */
+export function getOfficeSortIndex(office: string, cluster?: string): number {
+  const norm = String(office || '').trim().toLowerCase();
+  const normCluster = String(cluster || '').trim().toUpperCase();
+
+  if (norm === 'oddg-froo' || norm.includes('oddg-froo') || norm.includes('oddg froo')) return 0;
+
+  // North Luzon Cluster (NLC)
+  if (norm.includes('north luzon') || norm === 'nlc' || (normCluster === 'NLC' && norm.includes('cluster'))) return 10;
+  if (doesRegionMatch(office, 'Region 1')) return 11;
+  if (doesRegionMatch(office, 'Region 2')) return 12;
+  if (doesRegionMatch(office, 'Region 3')) return 13;
+  if (doesRegionMatch(office, 'Region CAR')) return 14;
+
+  // South Luzon Cluster (SLC)
+  if (norm.includes('south luzon') || norm === 'slc' || (normCluster === 'SLC' && norm.includes('cluster'))) return 20;
+  if (doesRegionMatch(office, 'Region 4A')) return 21;
+  if (doesRegionMatch(office, 'Region 4B')) return 22;
+  if (doesRegionMatch(office, 'Region NCR')) return 23;
+  if (doesRegionMatch(office, 'Region 5')) return 24;
+
+  // Visayas Cluster (VC)
+  if (norm.includes('visayas') || norm === 'vc' || norm === 'vbc' || (normCluster === 'VC' && norm.includes('cluster'))) return 30;
+  if (doesRegionMatch(office, 'Region 6')) return 31;
+  if (doesRegionMatch(office, 'Region 7')) return 32;
+  if (doesRegionMatch(office, 'Region 8')) return 33;
+
+  // Mindanao East Cluster (MEC)
+  if (norm.includes('mindanao east') || norm === 'mec' || (normCluster === 'MEC' && norm.includes('cluster'))) return 40;
+  if (doesRegionMatch(office, 'Region 10')) return 41;
+  if (doesRegionMatch(office, 'Region 11')) return 42;
+  if (doesRegionMatch(office, 'Region 13')) return 43;
+
+  // Mindanao West Cluster (MWC)
+  if (norm.includes('mindanao west') || norm === 'mwc' || (normCluster === 'MWC' && norm.includes('cluster'))) return 50;
+  if (doesRegionMatch(office, 'Region 9')) return 51;
+  if (doesRegionMatch(office, 'Region 12 / BARMM')) return 52;
+
+  // Other FDA Central Offices
+  if (doesRegionMatch(office, 'FDA Centers')) return 60;
+  if (doesRegionMatch(office, 'LSSC')) return 61;
+  if (doesRegionMatch(office, 'CSL')) return 62;
+  if (doesRegionMatch(office, 'PPO')) return 63;
+
+  return 999;
+}
+
+export function sortStaffByOffice<
+  T extends { office: string; cluster?: string; firstName: string; lastName: string }
+>(staff: T[]): T[] {
+  return [...staff].sort((a, b) => {
+    const officeDiff =
+      getOfficeSortIndex(a.office, a.cluster) - getOfficeSortIndex(b.office, b.cluster);
+    if (officeDiff !== 0) return officeDiff;
+    const officeNameDiff = (a.office || '').localeCompare(b.office || '');
+    if (officeNameDiff !== 0) return officeNameDiff;
+    return `${a.lastName} ${a.firstName}`.localeCompare(`${b.lastName} ${b.firstName}`);
+  });
+}
+
+export function normalizeCanonicalPositionTitle(position?: string): string {
+  const trimmed = String(position || '').trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'oddg froo ea' || lower === 'oddg-froo ea') {
+    return 'ODDG-FROO EA';
+  }
+  if (
+    lower === 'deputy director general (ddg-froo)' ||
+    lower === 'deputy director general, froo' ||
+    lower === 'ddg-froo'
+  ) {
+    return 'Deputy Director General, FROO';
+  }
+  return trimmed;
+}
+
 export interface RegionalDriverItem {
   id: string;
   name: string;
@@ -69,7 +149,7 @@ export const ELIGIBLE_SIGNATURE_POSITIONS: string[] = [
   'REU - Area Supervisor',
   'Cluster Director',
   'ODDG-FROO EA',
-  'Deputy Director General (DDG-FROO)',
+  'Deputy Director General, FROO',
 ];
 
 export interface RegionalConfigData {
@@ -277,10 +357,10 @@ export function findSignatureForOfficer(
   }
 
   if (criteria.position && criteria.office) {
-    const normPos = criteria.position.trim().toLowerCase();
+    const normPos = normalizeCanonicalPositionTitle(criteria.position).toLowerCase();
     const byPosAndOffice = signatures.find(
       (s) =>
-        s.position.trim().toLowerCase() === normPos &&
+        normalizeCanonicalPositionTitle(s.position).toLowerCase() === normPos &&
         (doesRegionMatch(s.office, criteria.office!) ||
           s.office.trim().toLowerCase() === criteria.office!.trim().toLowerCase())
     );
@@ -361,10 +441,7 @@ export function normalizeRegionalConfig(
           officerName: String(s?.officerName || '')
             .trim()
             .toUpperCase(),
-          position:
-            String(s?.position || '').trim().toLowerCase() === 'oddg froo ea'
-              ? 'ODDG-FROO EA'
-              : String(s?.position || 'Regional Supervisor').trim(),
+          position: normalizeCanonicalPositionTitle(s?.position || 'Regional Supervisor'),
           office: String(s?.office || 'Region NCR').trim(),
           signatureDataUrl: String(s?.signatureDataUrl || '').trim(),
           updatedAt: s?.updatedAt,

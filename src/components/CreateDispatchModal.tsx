@@ -446,7 +446,11 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
       };
       const isDdgPos = (pos: string) => {
         const norm = pos.trim().toLowerCase();
-        return norm === 'deputy director general (ddg-froo)' || norm === 'ddg-froo';
+        return (
+          norm === 'deputy director general, froo' ||
+          norm === 'deputy director general (ddg-froo)' ||
+          norm === 'ddg-froo'
+        );
       };
 
       const eaUser = activeAccounts.find((u) => isEaPos(u.position));
@@ -471,11 +475,7 @@ export const CreateDispatchModal: React.FC<CreateDispatchModalProps> = ({
           : ddgSig
           ? ddgSig.officerName
           : 'ATTY. FRANKLIN ANTHONY M. TABAQUIN, IV',
-        approvedByTitle: ddgUser
-          ? `${ddgUser.position}, ${ddgUser.office || 'ODDG-FROO'}`
-          : ddgSig
-          ? `${ddgSig.position}, ${ddgSig.office || 'ODDG-FROO'}`
-          : 'Deputy Director General (DDG-FROO), ODDG-FROO',
+        approvedByTitle: 'Deputy Director General, FROO',
       };
     }
 

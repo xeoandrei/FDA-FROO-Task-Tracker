@@ -94,7 +94,7 @@ export const DEFAULT_POSITIONS: StaffPositionConfigItem[] = [
     selfRegisterAllowed: false,
   },
   {
-    title: 'Deputy Director General (DDG-FROO)',
+    title: 'Deputy Director General, FROO',
     defaultRole: 'ADMIN',
     selfRegisterAllowed: false,
   },
@@ -136,9 +136,14 @@ export function normalizeSystemConfig(raw: Partial<SystemConfigData> | null | un
       ? raw.positions
           .map((p: any) => {
             const rawTitle = String(p?.title || '').trim();
+            const lowerTitle = rawTitle.toLowerCase();
             const canonicalTitle =
-              rawTitle.toLowerCase() === 'oddg froo ea' || rawTitle.toLowerCase() === 'oddg-froo ea'
+              lowerTitle === 'oddg froo ea' || lowerTitle === 'oddg-froo ea'
                 ? 'ODDG-FROO EA'
+                : lowerTitle === 'deputy director general (ddg-froo)' ||
+                  lowerTitle === 'deputy director general, froo' ||
+                  lowerTitle === 'ddg-froo'
+                ? 'Deputy Director General, FROO'
                 : rawTitle;
             return {
               title: canonicalTitle,
