@@ -66,19 +66,68 @@ export function saveStoredPersona(persona: FrooUserPersona): void {
   }
 }
 
+function parseLocalIsoDate(dateStr: string): Date | null {
+  const match = dateStr.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (match) {
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const dt = new Date(y, m - 1, d);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  const parsed = new Date(dateStr);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 export function formatDate(dateStr?: string): string {
   if (!dateStr) return '—';
   // If already formatted like "Aug 15, 2026"
   if (/[A-Za-z]{3}\s+\d{1,2},\s+\d{4}/.test(dateStr)) {
     return dateStr;
   }
-  const date = new Date(dateStr);
-  if (isNaN(date.getTime())) return dateStr;
+  const date = parseLocalIsoDate(dateStr);
+  if (!date) return dateStr;
   return date.toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
   });
+}
+
+export function getDateSpanDays(startDate?: string, endDate?: string): number {
+  if (!startDate) return 0;
+  if (!endDate || endDate <= startDate) return 1;
+  const start = parseLocalIsoDate(startDate);
+  const end = parseLocalIsoDate(endDate);
+  if (!start || !end) return 1;
+  const diffDays = Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24));
+  return diffDays >= 0 ? diffDays + 1 : 1;
+}
+
+export function formatDateRange(startDate?: string, endDate?: string): string {
+  if (!startDate) return '—';
+  if (!endDate || endDate <= startDate) {
+    return formatDate(startDate);
+  }
+  const start = parseLocalIsoDate(startDate);
+  const end = parseLocalIsoDate(endDate);
+  if (!start || !end) {
+    return `${formatDate(startDate)} – ${formatDate(endDate)}`;
+  }
+
+  const sameYear = start.getFullYear() === end.getFullYear();
+  const sameMonth = sameYear && start.getMonth() === end.getMonth();
+
+  if (sameMonth) {
+    const month = start.toLocaleDateString('en-US', { month: 'short' });
+    return `${month} ${start.getDate()}–${end.getDate()}, ${start.getFullYear()}`;
+  }
+  if (sameYear) {
+    const startPart = start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const endPart = end.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return `${startPart} – ${endPart}, ${start.getFullYear()}`;
+  }
+  return `${formatDate(startDate)} – ${formatDate(endDate)}`;
 }
 
 export function formatDateTime(date: Date = new Date()): string {
@@ -90,7 +139,7 @@ export function formatDateTime(date: Date = new Date()): string {
 }
 
 export function exportTasksToCsv(tasks: Task[]) {
-  const headers = ['Task ID', 'Task Title', 'Category', 'Origin', 'Assigned To', 'Region', 'Due Date', 'Status', 'Priority', 'Outcome', 'Location', 'Remarks'];
+  const headers = ['Task ID', 'Task Title', 'Category', 'Origin', 'Assigned To', 'Region', 'Due Date / Duration', 'Status', 'Priority', 'Outcome', 'Location', 'Remarks'];
   const rows = tasks.map(t => [
     `"${t.id}"`,
     `"${t.taskTitle.replace(/"/g, '""')}"`,
@@ -98,7 +147,7 @@ export function exportTasksToCsv(tasks: Task[]) {
     `"${t.origin}"`,
     `"${t.assignedTo}"`,
     `"${t.region}"`,
-    `"${formatDate(t.dueDate)}"`,
+    `"${formatDateRange(t.dueDate, t.dueEndDate)}"`,
     `"${t.status}"`,
     `"${t.priority}"`,
     `"${(t.outcome || '').replace(/"/g, '""')}"`,

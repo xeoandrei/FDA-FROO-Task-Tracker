@@ -63,6 +63,7 @@ export type SystemActionType =
   | 'TASK_CREATED'
   | 'TASK_ASSIGNED'
   | 'TASK_RECEIVED'
+  | 'TASK_ROUTED_BACK'
   | 'TASK_STATUS_CHANGED'
   | 'TASK_COMPLETED'
   | 'TASK_DELETED'

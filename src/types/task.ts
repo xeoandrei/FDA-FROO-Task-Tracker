@@ -79,6 +79,7 @@ export interface Task {
   assignedUserEmail?: string;
   region: string;
   dueDate: string;
+  dueEndDate?: string;
   scheduledDate?: string;
   location?: string;
   description?: string;

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Task, TaskStatus, TaskPriority } from '../types/task';
 import { UserAccount } from '../types/auth';
-import { formatDate } from '../utils/storage';
+import { formatDateRange, getDateSpanDays } from '../utils/storage';
 import {
   splitAssigneeNames,
   isNameSuffixToken,
@@ -123,9 +123,13 @@ export function formatShortAssigneeList(assignedToRaw: string): string {
 }
 
 /**
- * Computes relative due date countdown metadata with tabular numerals.
+ * Computes relative due date / duration countdown metadata with tabular numerals.
  */
-function getDueDateMeta(dueDateStr: string, status: TaskStatus): {
+function getDueDateMeta(
+  dueDateStr: string,
+  status: TaskStatus,
+  dueEndDateStr?: string
+): {
   label: string;
   className: string;
 } {
@@ -143,46 +147,81 @@ function getDueDateMeta(dueDateStr: string, status: TaskStatus): {
     };
   }
 
-  const parsed = new Date(`${dueDateStr}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) {
+  const startParsed = new Date(`${dueDateStr}T00:00:00`);
+  if (Number.isNaN(startParsed.getTime())) {
     return {
       label: '',
       className: 'text-slate-500',
     };
   }
 
+  const isMultiDay = Boolean(dueEndDateStr && dueEndDateStr > dueDateStr);
+  const endParsed = isMultiDay ? new Date(`${dueEndDateStr}T00:00:00`) : startParsed;
+  const effectiveEnd = Number.isNaN(endParsed.getTime()) ? startParsed : endParsed;
+
   const now = new Date();
   const todayMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const diffMs = parsed.getTime() - todayMidnight.getTime();
-  const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
+  const startDiffDays = Math.round(
+    (startParsed.getTime() - todayMidnight.getTime()) / (1000 * 60 * 60 * 24)
+  );
+  const endDiffDays = Math.round(
+    (effectiveEnd.getTime() - todayMidnight.getTime()) / (1000 * 60 * 60 * 24)
+  );
 
-  if (diffDays < 0) {
-    const overdueDays = Math.abs(diffDays);
+  if (endDiffDays < 0) {
+    const overdueDays = Math.abs(endDiffDays);
     return {
       label: `${overdueDays}d overdue`,
       className: 'text-rose-700 font-semibold',
     };
   }
-  if (diffDays === 0) {
+
+  if (isMultiDay) {
+    const spanDays = getDateSpanDays(dueDateStr, dueEndDateStr);
+    if (startDiffDays <= 0 && endDiffDays >= 0) {
+      if (endDiffDays === 0) {
+        return {
+          label: `${spanDays}d · Ends today`,
+          className: 'text-amber-700 font-semibold',
+        };
+      }
+      return {
+        label: `Ongoing · ${endDiffDays}d left`,
+        className: 'text-emerald-700 font-semibold',
+      };
+    }
+    if (startDiffDays === 1) {
+      return {
+        label: `${spanDays}d · Starts tomorrow`,
+        className: 'text-amber-700 font-medium',
+      };
+    }
+    return {
+      label: `${spanDays} days · in ${startDiffDays}d`,
+      className: startDiffDays <= 3 ? 'text-amber-700 font-medium' : 'text-slate-500',
+    };
+  }
+
+  if (endDiffDays === 0) {
     return {
       label: 'Due today',
       className: 'text-amber-700 font-semibold',
     };
   }
-  if (diffDays === 1) {
+  if (endDiffDays === 1) {
     return {
       label: 'Due tomorrow',
       className: 'text-amber-700 font-medium',
     };
   }
-  if (diffDays <= 3) {
+  if (endDiffDays <= 3) {
     return {
-      label: `${diffDays}d left`,
+      label: `${endDiffDays}d left`,
       className: 'text-amber-700 font-medium',
     };
   }
   return {
-    label: `${diffDays}d left`,
+    label: `${endDiffDays}d left`,
     className: 'text-slate-500',
   };
 }
@@ -367,7 +406,7 @@ export const TaskList: React.FC<TaskListProps> = ({
               const shortAssignees = formatShortAssigneeList(task.assignedTo);
               const shortReceiver = task.receivedBy ? formatShortPersonName(task.receivedBy) : '';
               const shortCreator = task.createdBy ? formatShortPersonName(task.createdBy) : 'ODDG-FROO';
-              const dueMeta = getDueDateMeta(task.dueDate, task.status);
+              const dueMeta = getDueDateMeta(task.dueDate, task.status, task.dueEndDate);
               const personalRelation = getPersonalRelationshipText(task);
               const showReceiveBtn = canShowInlineReceive(task);
 
@@ -452,10 +491,14 @@ export const TaskList: React.FC<TaskListProps> = ({
                       <div>
                         <div className="flex items-center gap-1 text-[11px] text-slate-400">
                           <Calendar className="w-3 h-3 shrink-0" />
-                          <span>Due Date</span>
+                          <span>
+                            {task.dueEndDate && task.dueEndDate > task.dueDate
+                              ? 'Duration'
+                              : 'Due Date'}
+                          </span>
                         </div>
                         <div className="font-medium text-slate-800 tabular-nums">
-                          {formatDate(task.dueDate)}
+                          {formatDateRange(task.dueDate, task.dueEndDate)}
                         </div>
                         {dueMeta.label && (
                           <div className={`text-[10.5px] tabular-nums ${dueMeta.className}`}>
@@ -519,7 +562,7 @@ export const TaskList: React.FC<TaskListProps> = ({
               <th className="py-3 px-4 sm:px-5 lg:w-[35%]">Task Title</th>
               <th className="py-3 px-3 lg:w-[17%]">Category &amp; Office</th>
               <th className="py-3 px-3 lg:w-[17%]">Assigned To</th>
-              <th className="py-3 px-3 lg:w-[11%]">Due Date</th>
+              <th className="py-3 px-3 lg:w-[13%]">Due / Duration</th>
               <th className="py-3 px-3 lg:w-[10%]">Status</th>
               <th className="py-3 pl-3 pr-5 sm:pr-6 lg:w-[10%] text-center">Priority</th>
             </tr>
@@ -544,7 +587,7 @@ export const TaskList: React.FC<TaskListProps> = ({
                 const shortCreator = task.createdBy
                   ? formatShortPersonName(task.createdBy)
                   : 'ODDG-FROO';
-                const dueMeta = getDueDateMeta(task.dueDate, task.status);
+                const dueMeta = getDueDateMeta(task.dueDate, task.status, task.dueEndDate);
                 const personalRelation = getPersonalRelationshipText(task);
                 const showReceiveBtn = canShowInlineReceive(task);
 
@@ -638,10 +681,10 @@ export const TaskList: React.FC<TaskListProps> = ({
                       ) : null}
                     </td>
 
-                    {/* Column 4: Due Date */}
+                    {/* Column 4: Due Date / Duration */}
                     <td className="py-3.5 px-3 whitespace-nowrap tabular-nums">
                       <div className="text-slate-800 font-medium">
-                        {formatDate(task.dueDate)}
+                        {formatDateRange(task.dueDate, task.dueEndDate)}
                       </div>
                       {dueMeta.label && (
                         <div className={`text-[11px] mt-0.5 ${dueMeta.className}`}>

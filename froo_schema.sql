@@ -105,6 +105,7 @@ CREATE TABLE IF NOT EXISTS `tasks` (
   `assigned_office_code` VARCHAR(50) NOT NULL,
   `region` VARCHAR(255) NOT NULL,
   `due_date` DATE NOT NULL,
+  `due_end_date` DATE NULL,
   `scheduled_date` DATE NULL,
   `location` VARCHAR(255) NOT NULL,
   `description` TEXT NOT NULL,

@@ -24,6 +24,7 @@ import { FROO_OFFICES } from '../data/offices';
 import { useSystemConfig } from '../utils/systemConfigStorage';
 import { getOfficeSortIndex } from '../utils/regionalConfigStorage';
 import { doesRegionMatch } from '../utils/taskAuthorization';
+import { formatDateRange } from '../utils/storage';
 
 export type CalendarEventType = 'SCHEDULED' | 'DISPATCH' | 'DUE';
 
@@ -33,6 +34,10 @@ interface CalendarDayEntry {
   types: CalendarEventType[];
   regions: string[];
   dispatchCtrlNos: string[];
+  durationInfo?: {
+    dayIndex: number;
+    totalDays: number;
+  };
 }
 
 interface ActivityCalendarModuleProps {
@@ -133,6 +138,26 @@ function shiftDateKey(dateKey: string, deltaDays: number): string {
   return toLocalDateKey(dt.getFullYear(), dt.getMonth(), dt.getDate());
 }
 
+function expandDateRangeKeys(startKey: string, endKey: string, maxDays = 62): string[] {
+  if (endKey <= startKey) return [startKey];
+  const [sy, sm, sd] = startKey.split('-').map(Number);
+  const [ey, em, ed] = endKey.split('-').map(Number);
+  const startDt = new Date(sy, (sm || 1) - 1, sd || 1);
+  const endDt = new Date(ey, (em || 1) - 1, ed || 1);
+  if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || endDt < startDt) {
+    return [startKey];
+  }
+  const keys: string[] = [];
+  const cur = new Date(startDt);
+  let count = 0;
+  while (cur <= endDt && count < maxDays) {
+    keys.push(toLocalDateKey(cur.getFullYear(), cur.getMonth(), cur.getDate()));
+    cur.setDate(cur.getDate() + 1);
+    count += 1;
+  }
+  return keys;
+}
+
 export const ActivityCalendarModule: React.FC<ActivityCalendarModuleProps> = ({
   tasks,
   currentUser,
@@ -225,7 +250,8 @@ export const ActivityCalendarModule: React.FC<ActivityCalendarModuleProps> = ({
       dateKey: string | null,
       task: Task,
       type: CalendarEventType,
-      ctrlNo?: string
+      ctrlNo?: string,
+      durationInfo?: { dayIndex: number; totalDays: number }
     ) => {
       if (!dateKey) return;
       if (activeTypeFilter !== 'ALL' && activeTypeFilter !== type) return;
@@ -244,6 +270,9 @@ export const ActivityCalendarModule: React.FC<ActivityCalendarModuleProps> = ({
         if (ctrlNo && !existing.dispatchCtrlNos.includes(ctrlNo)) {
           existing.dispatchCtrlNos.push(ctrlNo);
         }
+        if (durationInfo && !existing.durationInfo) {
+          existing.durationInfo = durationInfo;
+        }
       } else {
         dayMap.set(task.id, {
           task,
@@ -251,6 +280,7 @@ export const ActivityCalendarModule: React.FC<ActivityCalendarModuleProps> = ({
           types: [type],
           regions: extractTaskRegions(task),
           dispatchCtrlNos: ctrlNo ? [ctrlNo] : [],
+          durationInfo,
         });
       }
     };
@@ -270,7 +300,19 @@ export const ActivityCalendarModule: React.FC<ActivityCalendarModuleProps> = ({
         }
       }
 
-      addOccurrence(parseDateToKey(task.dueDate), task, 'DUE');
+      const dueStartKey = parseDateToKey(task.dueDate);
+      const dueEndKey = parseDateToKey(task.dueEndDate);
+      if (dueStartKey && dueEndKey && dueEndKey > dueStartKey) {
+        const rangeKeys = expandDateRangeKeys(dueStartKey, dueEndKey);
+        rangeKeys.forEach((dk, idx) => {
+          addOccurrence(dk, task, 'DUE', undefined, {
+            dayIndex: idx + 1,
+            totalDays: rangeKeys.length,
+          });
+        });
+      } else {
+        addOccurrence(dueStartKey, task, 'DUE');
+      }
     }
 
     const result = new Map<string, CalendarDayEntry[]>();
@@ -477,11 +519,17 @@ export const ActivityCalendarModule: React.FC<ActivityCalendarModuleProps> = ({
     );
   };
 
-  const renderTypeText = (types: CalendarEventType[]) => {
+  const renderTypeText = (entry: CalendarDayEntry) => {
     const labels: string[] = [];
-    if (types.includes('DISPATCH')) labels.push('Dispatch');
-    if (types.includes('SCHEDULED')) labels.push('Scheduled');
-    if (types.includes('DUE')) labels.push('Due Date');
+    if (entry.types.includes('DISPATCH')) labels.push('Dispatch');
+    if (entry.types.includes('SCHEDULED')) labels.push('Scheduled');
+    if (entry.types.includes('DUE')) {
+      labels.push(
+        entry.durationInfo
+          ? `Day ${entry.durationInfo.dayIndex}/${entry.durationInfo.totalDays}`
+          : 'Due Date'
+      );
+    }
     return labels.join(' · ');
   };
 
@@ -946,7 +994,7 @@ export const ActivityCalendarModule: React.FC<ActivityCalendarModuleProps> = ({
                                       : 'text-amber-700 font-medium'
                                   }
                                 >
-                                  {renderTypeText(entry.types)}
+                                  {renderTypeText(entry)}
                                 </span>
                                 <span aria-hidden="true" className="text-slate-300">
                                   ·
@@ -1138,7 +1186,11 @@ export const ActivityCalendarModule: React.FC<ActivityCalendarModuleProps> = ({
                               )}
                               <span className="inline-flex items-center gap-1 text-amber-700">
                                 <Clock className="w-3 h-3" />
-                                <span>Due Date</span>
+                                <span>
+                                  {entry.durationInfo
+                                    ? `Day ${entry.durationInfo.dayIndex} of ${entry.durationInfo.totalDays}`
+                                    : 'Due Date'}
+                                </span>
                               </span>
                             </>
                           )}
@@ -1194,6 +1246,15 @@ export const ActivityCalendarModule: React.FC<ActivityCalendarModuleProps> = ({
                           <div className="flex items-center gap-1.5">
                             <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                             <span className="truncate">{task.location}</span>
+                          </div>
+                        )}
+
+                        {entry.durationInfo && task.dueEndDate && (
+                          <div className="flex items-center gap-1.5 text-[11px] text-amber-800 font-medium tabular-nums">
+                            <CalendarDays className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                            <span>
+                              Duration: {formatDateRange(task.dueDate, task.dueEndDate)} ({entry.durationInfo.totalDays} days)
+                            </span>
                           </div>
                         )}
 

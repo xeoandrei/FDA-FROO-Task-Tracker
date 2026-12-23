@@ -316,6 +316,13 @@ export const api = {
     });
   },
 
+  async routeBackTask(taskId: string, remarks: string): Promise<Task> {
+    return request(`/api/tasks/${taskId}/route-back`, {
+      method: 'POST',
+      body: JSON.stringify({ remarks }),
+    });
+  },
+
   async completeTask(
     taskId: string,
     outcomeOrData: string | { outcome: string; remarks?: string; syncToFis?: boolean },

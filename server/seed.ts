@@ -95,6 +95,7 @@ export async function runAutoSeed(): Promise<void> {
           assigned_office_code VARCHAR(30) NOT NULL,
           region VARCHAR(255) NOT NULL,
           due_date DATE NOT NULL,
+          due_end_date DATE NULL,
           scheduled_date DATE NULL,
           location VARCHAR(255) NOT NULL DEFAULT 'In-Office / N/A',
           description TEXT NOT NULL,
@@ -387,6 +388,17 @@ export async function runAutoSeed(): Promise<void> {
         await connection.query(`ALTER TABLE tasks MODIFY COLUMN priority VARCHAR(50) NOT NULL DEFAULT 'Normal'`);
       } catch {
         // Ignore if already modified
+      }
+      try {
+        const [taskCols]: [any[], any] = await connection.query(
+          `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tasks'`
+        );
+        const taskColSet = new Set(taskCols.map((c: any) => String(c.COLUMN_NAME || c.column_name || '')));
+        if (taskColSet.size > 0 && !taskColSet.has('due_end_date')) {
+          await connection.query(`ALTER TABLE tasks ADD COLUMN due_end_date DATE NULL AFTER due_date`);
+        }
+      } catch {
+        // Ignore if already present
       }
       try {
         await connection.query(`ALTER TABLE dispatch_slips MODIFY COLUMN dispatch_date VARCHAR(255) NOT NULL`);

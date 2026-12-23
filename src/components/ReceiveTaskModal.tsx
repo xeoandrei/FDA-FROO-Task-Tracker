@@ -3,7 +3,7 @@ import { X, CheckCircle2, AlertTriangle, ShieldCheck, Database } from 'lucide-re
 import { Task } from '../types/task';
 import { UserAccount } from '../types/auth';
 import { validateCanReceiveTask } from '../utils/taskAuthorization';
-import { formatDate } from '../utils/storage';
+import { formatDateRange } from '../utils/storage';
 
 interface ReceiveTaskModalProps {
   isOpen: boolean;
@@ -119,8 +119,12 @@ export const ReceiveTaskModal: React.FC<ReceiveTaskModalProps> = ({
                 <span className="text-slate-700 font-semibold">{task.assignedTo}</span>
               </div>
               <div>
-                <span className="text-slate-400 block text-[10px] uppercase font-bold">Due Date</span>
-                <span className="text-slate-700 font-medium">{formatDate(task.dueDate)}</span>
+                <span className="text-slate-400 block text-[10px] uppercase font-bold">
+                  {task.dueEndDate && task.dueEndDate > task.dueDate ? 'Duration' : 'Due Date'}
+                </span>
+                <span className="text-slate-700 font-medium tabular-nums">
+                  {formatDateRange(task.dueDate, task.dueEndDate)}
+                </span>
               </div>
             </div>
           </div>

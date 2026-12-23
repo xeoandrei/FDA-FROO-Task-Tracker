@@ -32,13 +32,19 @@ import {
   UserPlus,
   Users,
   Database,
+  CornerUpLeft,
 } from 'lucide-react';
 import { Task, TaskStatus, TaskPriority, ActivityItem, FrooUserPersona, DispatchSlip, DispatchStatus } from '../types/task';
 import { UserAccount } from '../types/auth';
-import { formatDate, formatDateTime } from '../utils/storage';
+import { formatDate, formatDateRange, formatDateTime, getDateSpanDays } from '../utils/storage';
 import { OUTCOMES, STATUSES, FROO_OFFICES, CATEGORIES } from '../data/offices';
 import { logSystemAction, getStoredUsers } from '../utils/authStorage';
-import { doesRegionMatch, splitAssigneeNames } from '../utils/taskAuthorization';
+import {
+  doesRegionMatch,
+  splitAssigneeNames,
+  isUserAssignedToTask,
+  isUserCreatedTask,
+} from '../utils/taskAuthorization';
 import { getRegionsForCluster, resolveUserClusterCode } from '../data/clusters';
 import { CreateDispatchModal } from './CreateDispatchModal';
 import { DispatchSlipPreviewModal } from './DispatchSlipPreviewModal';
@@ -103,6 +109,11 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
   // Edit fields mode
   const [isEditingDetails, setIsEditingDetails] = useState(false);
   const [editDtn, setEditDtn] = useState(task?.dtn || '');
+  const [editDueDateMode, setEditDueDateMode] = useState<'single' | 'range'>(
+    task?.dueEndDate && task.dueEndDate > task.dueDate ? 'range' : 'single'
+  );
+  const [editDueDate, setEditDueDate] = useState(task?.dueDate || '');
+  const [editDueEndDate, setEditDueEndDate] = useState(task?.dueEndDate || '');
   const [editScheduledDate, setEditScheduledDate] = useState(task?.scheduledDate || '');
   const [editLocation, setEditLocation] = useState(task?.location || '');
   const [editOutcome, setEditOutcome] = useState(task?.outcome || 'Scheduled');
@@ -118,6 +129,13 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
     type: 'success' | 'info' | 'error';
     message: string;
   } | null>(null);
+
+  // Route back to creator state
+  const [isRoutingBack, setIsRoutingBack] = useState(false);
+  const [routeBackRemarks, setRouteBackRemarks] = useState('');
+  const [isSubmittingRouteBack, setIsSubmittingRouteBack] = useState(false);
+  const [routeBackError, setRouteBackError] = useState('');
+  const [routeBackNotice, setRouteBackNotice] = useState<string | null>(null);
 
   // Inline delete confirmation state (avoids browser popup blockers)
   const [isConfirmingDeleteTask, setIsConfirmingDeleteTask] = useState(false);
@@ -142,6 +160,11 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
     setReminderFeedback(null);
     setIsConfirmingReminder(false);
     setReminderCooldown(0);
+    setIsRoutingBack(false);
+    setRouteBackRemarks('');
+    setIsSubmittingRouteBack(false);
+    setRouteBackError('');
+    setRouteBackNotice(null);
     setIsConfirmingDeleteTask(false);
     setIsDeletingTask(false);
     setConfirmingDispatchAction(null);
@@ -154,6 +177,9 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
     setIsSavingPersonnel(false);
     if (task) {
       setEditDtn(task.dtn || '');
+      setEditDueDateMode(task.dueEndDate && task.dueEndDate > task.dueDate ? 'range' : 'single');
+      setEditDueDate(task.dueDate || '');
+      setEditDueEndDate(task.dueEndDate || '');
       setEditScheduledDate(task.scheduledDate || '');
       setEditLocation(task.location || '');
       setEditOutcome(task.outcome || 'Scheduled');
@@ -214,7 +240,11 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
   // Receive Task handler
   const handleReceiveTask = async () => {
     try {
-      await api.receiveTask(task.id);
+      const updatedFromBackend = await api.receiveTask(task.id);
+      if (updatedFromBackend) {
+        onUpdateTask(updatedFromBackend);
+        return;
+      }
     } catch {
       // Fallback to local state when local MySQL container is offline
     }
@@ -245,6 +275,119 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
         'TASK_RECEIVED',
         currentUser,
         `Task "${task.taskTitle}" received and accepted by ${actorName}. Status updated to In Progress.`,
+        { targetEntityId: task.id, targetEntityName: task.taskTitle }
+      );
+    }
+  };
+
+  // Resolve clean creator display name (strip trailing office in parentheses if present)
+  const cleanCreatorName = (task.createdBy || 'Task Creator')
+    .replace(/\s*\([^)]*\)\s*$/, '')
+    .trim() || 'Task Creator';
+
+  const isAlreadyAssignedOnlyToCreator = (() => {
+    const assignees = splitAssigneeNames(task.assignedTo).map((n) =>
+      n.replace(/\s*\([^)]*\)\s*/g, '').toLowerCase().trim()
+    );
+    return (
+      assignees.length === 1 &&
+      assignees[0] === cleanCreatorName.toLowerCase()
+    );
+  })();
+
+  const isCurrentUserCreator = isUserCreatedTask(task, currentUser || null);
+  const canRouteBackToCreator = (() => {
+    if (task.status === 'Completed') return false;
+    if (isCurrentUserCreator && isAlreadyAssignedOnlyToCreator) return false;
+    if (!currentUser) return true;
+    const role = (currentUser.role || '').toUpperCase();
+    if (role === 'SUPERADMIN' || role === 'ADMIN' || role === 'CLUSTER_DIRECTOR') {
+      return true;
+    }
+    return (
+      isUserAssignedToTask(task, currentUser) ||
+      doesRegionMatch(task.region, currentUser.office)
+    );
+  })();
+
+  // Route Back to Creator handler
+  const handleConfirmRouteBack = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = routeBackRemarks.trim();
+    if (!trimmed) {
+      setRouteBackError('Please enter short remarks explaining why you are routing this task back.');
+      return;
+    }
+    if (trimmed.length > 500) {
+      setRouteBackError('Remarks must be 500 characters or fewer.');
+      return;
+    }
+
+    setIsSubmittingRouteBack(true);
+    setRouteBackError('');
+    const previousAssignees = task.assignedTo || 'Assigned Personnel';
+
+    try {
+      const updatedFromBackend = await api.routeBackTask(task.id, trimmed);
+      if (updatedFromBackend) {
+        onUpdateTask(updatedFromBackend);
+        setIsRoutingBack(false);
+        setRouteBackRemarks('');
+        setRouteBackNotice(
+          `Task routed back to ${cleanCreatorName} with your remarks.`
+        );
+        return;
+      }
+    } catch (err: any) {
+      const msg = String(err?.message || '');
+      // Surface real validation / authorization errors from the backend
+      if (
+        msg.includes('authorized') ||
+        msg.includes('Completed') ||
+        msg.includes('remarks') ||
+        msg.includes('500 characters')
+      ) {
+        setRouteBackError(msg);
+        setIsSubmittingRouteBack(false);
+        return;
+      }
+      // Otherwise fall back to local state update when MySQL backend is offline
+    } finally {
+      setIsSubmittingRouteBack(false);
+    }
+
+    const formattedNow = formatDateTime(new Date());
+    const routedRemarksSummary = `[Routed back by ${actorName} (${actorOffice})]: ${trimmed}`;
+    const newActivity: ActivityItem = {
+      id: `act-${Date.now()}`,
+      action: `Task routed back to creator (${cleanCreatorName})`,
+      actor: actorName,
+      actorOffice: actorOffice,
+      date: formattedNow,
+      notes: `Reason: ${trimmed} • Previously assigned to: ${previousAssignees}`,
+      newStatus: 'Open',
+    };
+
+    const updatedTask: Task = {
+      ...task,
+      status: 'Open',
+      assignedTo: cleanCreatorName,
+      receivedAt: undefined,
+      receivedBy: undefined,
+      remarks: routedRemarksSummary,
+      activityHistory: [newActivity, ...(task.activityHistory || [])],
+    };
+
+    onUpdateTask(updatedTask);
+    setIsRoutingBack(false);
+    setRouteBackRemarks('');
+    setRouteBackNotice(`Task routed back to ${cleanCreatorName} with your remarks.`);
+
+    if (currentUser) {
+      logSystemAction(
+        'TASK_ROUTED_BACK',
+        currentUser,
+        `Task "${task.taskTitle}" routed back to creator (${cleanCreatorName}) by ${actorName}. Reason: ${trimmed}`,
         { targetEntityId: task.id, targetEntityName: task.taskTitle }
       );
     }
@@ -427,37 +570,92 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
     setActivityStatusChange('no-change');
   };
 
+  const handleOpenEditDetails = () => {
+    setEditDtn(task.dtn || '');
+    setEditDueDateMode(task.dueEndDate && task.dueEndDate > task.dueDate ? 'range' : 'single');
+    setEditDueDate(task.dueDate || '');
+    setEditDueEndDate(task.dueEndDate || '');
+    setEditScheduledDate(task.scheduledDate || '');
+    setEditLocation(task.location || '');
+    setEditOutcome(task.outcome || 'Scheduled');
+    setEditRemarks(task.remarks || '');
+    setEditAssignedTo(task.assignedTo || '');
+    setEditRegion(task.region || '');
+    setIsEditingDetails(true);
+  };
+
   const handleSaveOperationalDetails = async () => {
+    const resolvedDueDate = editDueDate || task.dueDate;
+    const resolvedDueEndDate =
+      editDueDateMode === 'range' && editDueEndDate && editDueEndDate > resolvedDueDate
+        ? editDueEndDate
+        : undefined;
+
+    const trimmedAssignedTo = editAssignedTo.trim() || task.assignedTo;
+    const trimmedRegion = editRegion.trim() || task.region;
+    const wasRoutedBack = Boolean(task.remarks && task.remarks.startsWith('[Routed back by '));
+    const didReassign =
+      trimmedAssignedTo.toLowerCase() !== (task.assignedTo || '').toLowerCase() ||
+      trimmedRegion.toLowerCase() !== (task.region || '').toLowerCase();
+
+    // If reassigning a routed-back task and remarks weren't manually rewritten, clear the routed-back banner prefix
+    const resolvedRemarks =
+      wasRoutedBack && didReassign && editRemarks === task.remarks
+        ? `Reassigned to ${trimmedAssignedTo} (${trimmedRegion}) by ${actorName}`
+        : editRemarks;
+
+    const cleanDtn = editDtn.trim();
+    const resolvedDtn =
+      !cleanDtn || cleanDtn.toUpperCase() === 'N/A'
+        ? 'N/A'
+        : cleanDtn.length === 14
+        ? cleanDtn
+        : task.dtn;
+
     try {
-      await api.updateTask(task.id, {
+      const updatedFromBackend = await api.updateTask(task.id, {
+        dtn: resolvedDtn,
+        dueDate: resolvedDueDate,
+        dueEndDate: resolvedDueEndDate || null,
         scheduledDate: editScheduledDate,
         location: editLocation,
         outcome: editOutcome,
-        remarks: editRemarks,
-        assignedTo: editAssignedTo,
-        region: editRegion,
+        remarks: resolvedRemarks,
+        assignedTo: trimmedAssignedTo,
+        region: trimmedRegion,
       });
+      if (updatedFromBackend) {
+        onUpdateTask(updatedFromBackend);
+        setIsEditingDetails(false);
+        return;
+      }
     } catch {
       // Fallback to local state when local MySQL container is offline
     }
 
     const updated: Task = {
       ...task,
-      dtn: editDtn.trim() || undefined,
+      dtn: resolvedDtn || undefined,
+      dueDate: resolvedDueDate,
+      dueEndDate: resolvedDueEndDate,
       scheduledDate: editScheduledDate,
       location: editLocation,
       outcome: editOutcome,
-      remarks: editRemarks,
-      assignedTo: editAssignedTo,
-      region: editRegion,
+      remarks: resolvedRemarks,
+      assignedTo: trimmedAssignedTo,
+      region: trimmedRegion,
       activityHistory: [
         {
           id: `act-${Date.now()}`,
-          action: 'Operational details updated.',
+          action: didReassign
+            ? `Task reassigned to ${trimmedAssignedTo} (${trimmedRegion}).`
+            : 'Operational details updated.',
           actor: actorName,
           actorOffice: actorOffice,
           date: formatDateTime(new Date()),
-          notes: `Updated outcome to "${editOutcome}" & location to "${editLocation}"`,
+          notes: didReassign
+            ? `Reassigned from "${task.assignedTo}" to "${trimmedAssignedTo}" (${trimmedRegion}).`
+            : `Updated outcome to "${editOutcome}" & location to "${editLocation}"`,
         },
         ...(task.activityHistory || []),
       ],
@@ -1153,6 +1351,22 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                           : 'Send Email Reminder'}
                       </span>
                     </button>
+
+                    {canRouteBackToCreator && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsConfirmingReminder(false);
+                          setRouteBackError('');
+                          setIsRoutingBack((prev) => !prev);
+                        }}
+                        className="px-3.5 py-2 text-xs font-semibold text-amber-900 bg-white hover:bg-amber-50 border border-amber-300 rounded-lg shadow-2xs transition flex items-center gap-1.5 cursor-pointer"
+                        title={`Return this task to ${cleanCreatorName} if misassigned or needs review`}
+                      >
+                        <CornerUpLeft className="w-3.5 h-3.5 text-amber-700" />
+                        <span>Route Back to Creator</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1205,6 +1419,22 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
                     </span>
                   </button>
 
+                  {canRouteBackToCreator && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsConfirmingReminder(false);
+                        setRouteBackError('');
+                        setIsRoutingBack((prev) => !prev);
+                      }}
+                      className="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-white hover:bg-amber-50 border border-slate-300 hover:border-amber-300 rounded-lg shadow-2xs transition flex items-center gap-1.5 cursor-pointer"
+                      title={`Return this task to ${cleanCreatorName} if misassigned or needs reassignment`}
+                    >
+                      <CornerUpLeft className="w-3.5 h-3.5 text-amber-700" />
+                      <span>Route Back</span>
+                    </button>
+                  )}
+
                   <button
                     onClick={() => setIsCompleteModalOpen(true)}
                     className="px-4 py-2 text-xs font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg shadow-sm transition flex items-center gap-1.5 cursor-pointer"
@@ -1216,6 +1446,155 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
               </div>
             </div>
           )}
+
+          {/* Inline Route Back to Creator Form */}
+          {isRoutingBack && canRouteBackToCreator && (
+            <form
+              onSubmit={handleConfirmRouteBack}
+              className="rounded-xl p-4 bg-amber-50/90 border border-amber-300 text-amber-950 space-y-3 animate-in fade-in duration-150 shadow-2xs"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  <CornerUpLeft className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="text-xs leading-snug">
+                    <span className="font-bold block text-amber-950">
+                      Route Task Back to Creator
+                    </span>
+                    <span className="text-[11.5px] text-amber-900">
+                      This will return the task to <strong>{cleanCreatorName}</strong> as{' '}
+                      <em>Open</em> so they can review or reassign it to the correct personnel.
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRoutingBack(false);
+                    setRouteBackError('');
+                  }}
+                  className="text-amber-700 hover:text-amber-950 p-1 rounded cursor-pointer"
+                  aria-label="Close route back form"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Quick Reason Presets */}
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  'Assigned to wrong personnel',
+                  'Assigned to wrong region / office',
+                  'Needs clarification from creator',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      setRouteBackRemarks(preset);
+                      setRouteBackError('');
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                      routeBackRemarks.trim() === preset
+                        ? 'bg-amber-700 text-white border-amber-700'
+                        : 'bg-white text-amber-900 border-amber-200 hover:bg-amber-100/70'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-amber-950">
+                    Short Remarks / Reason <span className="text-rose-600">*</span>
+                  </label>
+                  <span className="text-[10.5px] text-amber-700 tabular-nums">
+                    {routeBackRemarks.length}/500
+                  </span>
+                </div>
+                <textarea
+                  rows={2}
+                  maxLength={500}
+                  value={routeBackRemarks}
+                  onChange={(e) => {
+                    setRouteBackRemarks(e.target.value);
+                    if (routeBackError) setRouteBackError('');
+                  }}
+                  placeholder="Briefly explain why this task is being routed back (e.g., wrong personnel assigned or belongs to another region)..."
+                  className="w-full text-xs bg-white text-slate-900 border border-amber-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-600"
+                />
+                {routeBackError && (
+                  <p className="text-[11px] text-rose-700 font-semibold mt-1">{routeBackError}</p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={isSubmittingRouteBack}
+                  onClick={() => {
+                    setIsRoutingBack(false);
+                    setRouteBackError('');
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg transition cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingRouteBack || !routeBackRemarks.trim()}
+                  className="px-3.5 py-1.5 text-xs font-bold text-white bg-amber-700 hover:bg-amber-800 rounded-lg shadow-2xs transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <CornerUpLeft className="w-3.5 h-3.5" />
+                  <span>{isSubmittingRouteBack ? 'Routing Back...' : 'Confirm Route Back'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {routeBackNotice && (
+            <div className="rounded-xl p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CornerUpLeft className="w-4 h-4 text-[#056839] shrink-0" />
+                <span className="font-medium">{routeBackNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRouteBackNotice(null)}
+                className="text-[11px] font-bold hover:underline shrink-0 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {/* Routed Back Banner (Visible when task was returned to creator for reassignment) */}
+          {task.status === 'Open' &&
+            !task.receivedAt &&
+            task.remarks &&
+            task.remarks.startsWith('[Routed back by ') && (
+              <div className="rounded-xl p-3.5 bg-amber-50 border border-amber-200 text-amber-950 flex items-start justify-between gap-3 flex-wrap">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <CornerUpLeft className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div className="text-xs space-y-0.5 min-w-0">
+                    <span className="font-bold text-amber-950 block">
+                      Task Routed Back for Review / Reassignment
+                    </span>
+                    <p className="text-[11.5px] text-amber-900 leading-relaxed break-words">
+                      {task.remarks}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenEditDetails}
+                  className="px-3 py-1.5 text-xs font-bold text-amber-950 bg-white hover:bg-amber-100 border border-amber-300 rounded-lg transition cursor-pointer shrink-0"
+                >
+                  Reassign Task
+                </button>
+              </div>
+            )}
 
           {/* Anti-Spam Confirmation Banner before sending Email Reminder */}
           {isConfirmingReminder && (
@@ -1320,10 +1699,17 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
             </div>
 
             <div>
-              <span className="text-[10px] uppercase font-bold text-slate-400 block">Due Date</span>
-              <div className="flex items-center gap-1 text-slate-800 font-semibold text-xs">
-                <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                <span>{formatDate(task.dueDate)}</span>
+              <span className="text-[10px] uppercase font-bold text-slate-400 block">
+                {task.dueEndDate && task.dueEndDate > task.dueDate ? 'Duration' : 'Due Date'}
+              </span>
+              <div className="flex items-center gap-1 text-slate-800 font-semibold text-xs flex-wrap">
+                <Calendar className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="tabular-nums">{formatDateRange(task.dueDate, task.dueEndDate)}</span>
+                {task.dueEndDate && task.dueEndDate > task.dueDate && (
+                  <span className="text-[11px] font-medium text-[#056839] tabular-nums">
+                    ({getDateSpanDays(task.dueDate, task.dueEndDate)} days)
+                  </span>
+                )}
               </div>
             </div>
 
@@ -1348,7 +1734,13 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
               </h4>
               <button
                 type="button"
-                onClick={() => setIsEditingDetails(!isEditingDetails)}
+                onClick={() => {
+                  if (isEditingDetails) {
+                    setIsEditingDetails(false);
+                  } else {
+                    handleOpenEditDetails();
+                  }
+                }}
                 className="text-xs text-[#056839] hover:underline flex items-center gap-1 font-semibold cursor-pointer"
               >
                 <Edit2 className="w-3.5 h-3.5" />
@@ -1360,27 +1752,138 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({
               <div className="space-y-3 p-3.5 sm:p-4 bg-slate-50 rounded-xl border border-slate-200 animate-in fade-in">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-slate-700 font-semibold mb-1">DTN (14 digits)</label>
+                    <label className="block text-slate-700 font-semibold mb-1">DTN (14 digits or N/A)</label>
                     <input
                       type="text"
-                      inputMode="numeric"
                       maxLength={14}
                       value={editDtn}
-                      onChange={(e) => setEditDtn(e.target.value.replace(/\D/g, '').slice(0, 14))}
-                      placeholder="14-digit Document Tracking No."
-                      className="w-full text-xs font-mono border border-slate-300 rounded px-2.5 py-2 sm:py-1.5 focus:border-[#056839]"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val.toUpperCase() === 'N/A' || val.toUpperCase() === 'N/' || val.toUpperCase() === 'N') {
+                          setEditDtn(val.toUpperCase());
+                        } else {
+                          setEditDtn(val.replace(/\D/g, '').slice(0, 14));
+                        }
+                      }}
+                      placeholder="14-digit DTN or N/A"
+                      className="w-full text-xs font-mono border border-slate-300 rounded px-2.5 py-2 sm:py-1.5 bg-white focus:border-[#056839]"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-slate-700 font-semibold mb-1">Assigned Personnel</label>
+                    <label className="block text-slate-700 font-semibold mb-1">Region / Office</label>
                     <input
                       type="text"
-                      value={editAssignedTo}
-                      onChange={(e) => setEditAssignedTo(e.target.value)}
-                      className="w-full text-xs border border-slate-300 rounded px-2.5 py-2 sm:py-1.5 focus:border-[#056839]"
+                      list="froo-edit-regions-list"
+                      value={editRegion}
+                      onChange={(e) => setEditRegion(e.target.value)}
+                      placeholder="e.g., Region NCR or ODDG-FROO"
+                      className="w-full text-xs border border-slate-300 rounded px-2.5 py-2 sm:py-1.5 bg-white focus:border-[#056839]"
                     />
+                    <datalist id="froo-edit-regions-list">
+                      {(systemConfig.offices?.length ? systemConfig.offices : FROO_OFFICES).map((o) => (
+                        <option key={o.id} value={o.code}>
+                          {o.name}
+                        </option>
+                      ))}
+                    </datalist>
                   </div>
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-semibold mb-1">Assigned Personnel</label>
+                  <input
+                    type="text"
+                    list="froo-edit-staff-list"
+                    value={editAssignedTo}
+                    onChange={(e) => setEditAssignedTo(e.target.value)}
+                    placeholder="Type or select personnel name(s), comma-separated"
+                    className="w-full text-xs border border-slate-300 rounded px-2.5 py-2 sm:py-1.5 bg-white focus:border-[#056839]"
+                  />
+                  <datalist id="froo-edit-staff-list">
+                    {staffPool.map((u) => (
+                      <option key={u.id} value={`${u.firstName} ${u.lastName}`}>
+                        {u.position} ({u.office})
+                      </option>
+                    ))}
+                  </datalist>
+                </div>
+
+                {/* Due Date / Multi-Day Duration Editor */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-slate-700 font-semibold">
+                      {editDueDateMode === 'range' ? 'Task Duration' : 'Due Date'}
+                    </label>
+                    <div className="inline-flex items-center p-0.5 bg-white border border-slate-200 rounded-md">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditDueDateMode('single');
+                          setEditDueEndDate('');
+                        }}
+                        className={`px-2 py-0.5 rounded text-[10.5px] font-semibold transition cursor-pointer ${
+                          editDueDateMode === 'single'
+                            ? 'bg-emerald-50 text-[#056839]'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        Single Date
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditDueDateMode('range');
+                          if (editDueDate && !editDueEndDate) {
+                            setEditDueEndDate(editDueDate);
+                          }
+                        }}
+                        className={`px-2 py-0.5 rounded text-[10.5px] font-semibold transition cursor-pointer ${
+                          editDueDateMode === 'range'
+                            ? 'bg-emerald-50 text-[#056839]'
+                            : 'text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        Multi-Day
+                      </button>
+                    </div>
+                  </div>
+                  {editDueDateMode === 'single' ? (
+                    <input
+                      type="date"
+                      value={editDueDate}
+                      onChange={(e) => setEditDueDate(e.target.value)}
+                      className="w-full text-xs border border-slate-300 rounded px-2.5 py-2 sm:py-1.5 bg-white focus:border-[#056839]"
+                    />
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[10.5px] text-slate-500 mb-0.5">Start Date</label>
+                        <input
+                          type="date"
+                          value={editDueDate}
+                          onChange={(e) => {
+                            const nextStart = e.target.value;
+                            setEditDueDate(nextStart);
+                            if (editDueEndDate && nextStart && editDueEndDate < nextStart) {
+                              setEditDueEndDate(nextStart);
+                            }
+                          }}
+                          className="w-full text-xs border border-slate-300 rounded px-2.5 py-2 sm:py-1.5 bg-white focus:border-[#056839]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10.5px] text-slate-500 mb-0.5">End Date</label>
+                        <input
+                          type="date"
+                          min={editDueDate || undefined}
+                          value={editDueEndDate}
+                          onChange={(e) => setEditDueEndDate(e.target.value)}
+                          className="w-full text-xs border border-slate-300 rounded px-2.5 py-2 sm:py-1.5 bg-white focus:border-[#056839]"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

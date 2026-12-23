@@ -565,6 +565,78 @@ export async function sendTaskReminderNotification(params: {
   });
 }
 
+function escapeEmailHtml(raw: string): string {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * 3b. TASK ROUTED BACK TO CREATOR NOTIFICATION
+ */
+export async function sendTaskRoutedBackNotification(params: {
+  task: {
+    id: string;
+    dtn?: string;
+    taskTitle: string;
+    category: string;
+    region: string;
+    dueDate: string;
+    previousAssignees: string;
+  };
+  creator: {
+    name: string;
+    email?: string | null;
+  };
+  routedBy: {
+    name: string;
+    office: string;
+  };
+  remarks: string;
+}) {
+  const { task, creator, routedBy, remarks } = params;
+  if (!creator.email || !creator.email.includes('@')) {
+    return { sent: false, recipients: [] };
+  }
+
+  const safeTitle = escapeEmailHtml(task.taskTitle);
+  const safeCreatorName = escapeEmailHtml(creator.name);
+  const safeActor = escapeEmailHtml(routedBy.name);
+  const safeOffice = escapeEmailHtml(routedBy.office);
+  const safeRemarks = escapeEmailHtml(remarks);
+
+  const html = wrapFdaEmailTemplate({
+    badgeText: 'Action Required • Task Routed Back to Creator',
+    badgeColor: '#d97706',
+    title: `Task Returned: ${safeTitle}`,
+    greeting: `Dear ${safeCreatorName},`,
+    leadHtml: `A task you created in the <strong>FDA-FROO Task Tracker</strong> has been <strong>routed back to you</strong> by <strong>${safeActor} (${safeOffice})</strong> for reassignment or review.`,
+    detailsRows: [
+      { label: 'Task Reference ID', value: escapeEmailHtml(task.id) },
+      { label: 'DTN (Tracking No.)', value: escapeEmailHtml(task.dtn || 'N/A') },
+      { label: 'Category', value: escapeEmailHtml(task.category) },
+      { label: 'Region / Office', value: escapeEmailHtml(task.region) },
+      { label: 'Due Date / Duration', value: escapeEmailHtml(task.dueDate || 'Not specified') },
+      { label: 'Previously Assigned To', value: escapeEmailHtml(task.previousAssignees || 'Unassigned') },
+      { label: 'Routed Back By', value: `${safeActor} (${safeOffice})` },
+      { label: 'Remarks / Reason', value: safeRemarks },
+    ],
+    calloutTitle: 'Remarks from Personnel',
+    calloutHtml: `<em>"${safeRemarks}"</em><br/><br/>Please sign in to the <strong>FDA-FROO Task Tracker</strong>, open this task under <strong>My Tasks</strong> or <strong>Tasks to Receive</strong>, and click <strong>Edit Details</strong> to reassign it to the correct personnel.`,
+    calloutBg: '#fffbeb',
+    calloutBorder: '#d97706',
+  });
+
+  return sendSystemEmail({
+    to: creator.email,
+    subject: `[FDA-FROO Task Routed Back] ${task.taskTitle}`,
+    html,
+  });
+}
+
 /**
  * 4. ACCOUNT REGISTRATION & APPROVAL EMAILS
  */

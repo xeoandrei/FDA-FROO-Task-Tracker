@@ -5,6 +5,7 @@ import {
   sendTaskAssignedNotification,
   sendTaskReceivedNotification,
   sendTaskReminderNotification,
+  sendTaskRoutedBackNotification,
 } from '../services/emailService';
 import { writeSingleTaskActivityToFis } from '../fisDb';
 
@@ -30,6 +31,29 @@ function splitAssigneeNames(rawAssignedTo?: string | null): string[] {
     }
   }
   return result;
+}
+
+function formatDateColumn(val: any): string {
+  if (!val) return '';
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}/.test(val.trim())) {
+    return val.trim().slice(0, 10);
+  }
+  const dt = new Date(val);
+  if (Number.isNaN(dt.getTime())) return '';
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function formatDueRangeForEmail(dueDate?: string | null, dueEndDate?: string | null): string {
+  const start = formatDateColumn(dueDate);
+  const end = formatDateColumn(dueEndDate);
+  if (!start) return 'Not specified';
+  if (end && end > start) {
+    return `${start} to ${end}`;
+  }
+  return start;
 }
 
 // Helper to fetch full task details with activities and dispatch slips
@@ -172,8 +196,9 @@ async function fetchTaskById(taskId: string): Promise<any | null> {
     assignedOffice: t.assigned_office_code,
     assignedUserEmail: t.assigned_email,
     region: t.region,
-    dueDate: t.due_date ? new Date(t.due_date).toISOString().split('T')[0] : '',
-    scheduledDate: t.scheduled_date ? new Date(t.scheduled_date).toISOString().split('T')[0] : undefined,
+    dueDate: formatDateColumn(t.due_date),
+    dueEndDate: t.due_end_date ? formatDateColumn(t.due_end_date) : undefined,
+    scheduledDate: t.scheduled_date ? formatDateColumn(t.scheduled_date) : undefined,
     location: t.location,
     description: t.description,
     outcome: t.outcome,
@@ -250,6 +275,7 @@ router.post('/', authenticateToken, async (req: AuthenticatedRequest, res) => {
       assignedToUserId,
       region,
       dueDate,
+      dueEndDate,
       scheduledDate,
       location,
       description,
@@ -275,6 +301,15 @@ router.post('/', authenticateToken, async (req: AuthenticatedRequest, res) => {
 
     if (!taskTitle || !category || !origin || !dueDate) {
       return res.status(400).json({ error: 'Task Title, Category, Origin, and Due Date are required.' });
+    }
+
+    const normalizedDueEndDate =
+      dueEndDate && String(dueEndDate).trim() && String(dueEndDate).trim() !== String(dueDate).trim()
+        ? String(dueEndDate).trim()
+        : null;
+
+    if (normalizedDueEndDate && normalizedDueEndDate < String(dueDate).trim()) {
+      return res.status(400).json({ error: 'End Date cannot be earlier than the Start Date.' });
     }
 
     const finalDtn = cleanDtn.toUpperCase() === 'N/A' ? 'N/A' : cleanDtn;
@@ -364,9 +399,9 @@ router.post('/', authenticateToken, async (req: AuthenticatedRequest, res) => {
     await connection.query(
       `INSERT INTO tasks (
         id, dtn, task_title, category, origin, origin_details,
-        assigned_to_user_id, assigned_to_names, assigned_office_code, region, due_date,
+        assigned_to_user_id, assigned_to_names, assigned_office_code, region, due_date, due_end_date,
         scheduled_date, location, description, outcome, status, priority, created_by_user_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 'Open', ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Pending', 'Open', ?, ?)`,
       [
         taskId,
         finalDtn,
@@ -379,6 +414,7 @@ router.post('/', authenticateToken, async (req: AuthenticatedRequest, res) => {
         validOfficeCode,
         resolvedRegion,
         dueDate,
+        normalizedDueEndDate,
         scheduledDate || null,
         location || 'In-Office / N/A',
         description || '',
@@ -452,7 +488,7 @@ router.post('/', authenticateToken, async (req: AuthenticatedRequest, res) => {
       assignedTo: assignedNamesString || 'Assigned Staff',
       assignedToUserId: targetUserId,
       region: resolvedRegion,
-      dueDate,
+      dueDate: formatDueRangeForEmail(dueDate, normalizedDueEndDate),
       scheduledDate: scheduledDate || undefined,
       location: location || 'In-Office / N/A',
       description: description || '',
@@ -660,7 +696,7 @@ router.post('/:id/receive', authenticateToken, async (req: AuthenticatedRequest,
         taskTitle: task.task_title,
         category: task.category,
         region: task.region,
-        dueDate: task.due_date ? new Date(task.due_date).toISOString().split('T')[0] : '',
+        dueDate: formatDueRangeForEmail(task.due_date, task.due_end_date),
         assignedTo: task.assigned_to_names || actorName,
       },
       receiver: {
@@ -676,6 +712,171 @@ router.post('/:id/receive', authenticateToken, async (req: AuthenticatedRequest,
     await connection.rollback();
     console.error('Receive task error:', error);
     res.status(500).json({ error: 'Failed to receive task' });
+  } finally {
+    connection.release();
+  }
+});
+
+// POST /api/tasks/:id/route-back - Route task back to creator with short remarks
+router.post('/:id/route-back', authenticateToken, async (req: AuthenticatedRequest, res) => {
+  const connection = await pool.getConnection();
+  try {
+    const { id } = req.params;
+    const user = req.user;
+
+    if (!user) {
+      return res.status(401).json({ error: 'Active session required' });
+    }
+
+    const rawRemarks = typeof req.body?.remarks === 'string' ? req.body.remarks.trim() : '';
+    if (!rawRemarks) {
+      return res.status(400).json({ error: 'Please provide short remarks explaining why the task is being routed back.' });
+    }
+    if (rawRemarks.length > 500) {
+      return res.status(400).json({ error: 'Remarks must be 500 characters or fewer.' });
+    }
+
+    await connection.beginTransaction();
+
+    const [rows]: [any[], any] = await connection.query('SELECT * FROM tasks WHERE id = ? FOR UPDATE', [id]);
+    if (rows.length === 0) {
+      await connection.rollback();
+      return res.status(404).json({ error: 'Task not found' });
+    }
+
+    const task = rows[0];
+
+    if (task.status === 'Completed') {
+      await connection.rollback();
+      return res.status(400).json({ error: 'Completed tasks cannot be routed back to the creator.' });
+    }
+
+    // Server-side authorization check: assignee, same region/office, Cluster Director, or Admin/Superadmin
+    const userRole = (user.role || '').toUpperCase();
+    const userOffice = user.office || '';
+    const taskRegion = task.region || '';
+    const userFullName = `${user.firstName} ${user.lastName}`.toLowerCase().trim();
+    const assignedNames = (task.assigned_to_names || '').toLowerCase();
+    const isDirectAssignee =
+      task.assigned_to_user_id === user.id ||
+      splitAssigneeNames(task.assigned_to_names)
+        .map((s: string) => s.toLowerCase())
+        .includes(userFullName) ||
+      assignedNames.includes(userFullName);
+
+    const isAuthorized =
+      userRole === 'SUPERADMIN' ||
+      userRole === 'ADMIN' ||
+      userRole === 'CLUSTER_DIRECTOR' ||
+      isDirectAssignee ||
+      doesTaskRegionMatchOffice(taskRegion, userOffice);
+
+    if (!isAuthorized) {
+      await connection.rollback();
+      return res.status(403).json({
+        error: 'You are not authorized to route back this task.',
+      });
+    }
+
+    // Resolve task creator details
+    let creatorId: string | null = task.created_by_user_id || null;
+    let creatorName = 'Task Creator';
+    let creatorEmail: string | null = null;
+
+    if (creatorId) {
+      const [creatorRows]: [any[], any] = await connection.query(
+        'SELECT id, first_name, last_name, email, office_code FROM users WHERE id = ? LIMIT 1',
+        [creatorId]
+      );
+      if (creatorRows.length > 0) {
+        const c = creatorRows[0];
+        creatorId = c.id;
+        creatorName = `${c.first_name} ${c.last_name}`.trim();
+        creatorEmail = c.email || null;
+      } else {
+        creatorId = null;
+      }
+    }
+
+    const actorName = `${user.firstName} ${user.lastName}`.trim();
+    const actorOffice = user.office || 'ODDG-FROO';
+    const validActorId = await resolveValidUserId(connection, user.id);
+    const previousAssignees = task.assigned_to_names || 'Assigned Personnel';
+    const routedRemarksSummary = `[Routed back by ${actorName} (${actorOffice})]: ${rawRemarks}`;
+
+    // Reassign task back to creator and reset to Open (unreceived) so creator can review/reassign
+    await connection.query(
+      `UPDATE tasks
+       SET status = 'Open',
+           assigned_to_user_id = ?,
+           assigned_to_names = ?,
+           received_at = NULL,
+           received_by_user_id = NULL,
+           remarks = ?
+       WHERE id = ?`,
+      [creatorId, creatorName, routedRemarksSummary, id]
+    );
+
+    // Record immutable activity log entry
+    await connection.query(
+      `INSERT INTO task_activity_logs (task_id, action, actor_name, actor_office, actor_user_id, notes, new_status)
+       VALUES (?, ?, ?, ?, ?, ?, 'Open')`,
+      [
+        id,
+        `Task routed back to creator (${creatorName})`,
+        actorName,
+        actorOffice,
+        validActorId,
+        `Reason: ${rawRemarks} • Previously assigned to: ${previousAssignees}`,
+      ]
+    );
+
+    // Record system audit log
+    await connection.query(
+      `INSERT INTO system_audit_logs (event_type, user_id, user_email, user_role, description, target_entity_id, target_entity_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        'TASK_ROUTED_BACK',
+        validActorId,
+        user.email,
+        user.role,
+        `Task "${task.task_title}" routed back to creator (${creatorName}) by ${actorName}. Reason: ${rawRemarks}`,
+        id,
+        task.task_title,
+      ]
+    );
+
+    await connection.commit();
+
+    const updatedTask = await fetchTaskById(id);
+
+    // Non-blocking email notification to creator
+    sendTaskRoutedBackNotification({
+      task: {
+        id,
+        dtn: task.dtn,
+        taskTitle: task.task_title,
+        category: task.category,
+        region: task.region,
+        dueDate: formatDueRangeForEmail(task.due_date, task.due_end_date),
+        previousAssignees,
+      },
+      creator: {
+        name: creatorName,
+        email: creatorEmail,
+      },
+      routedBy: {
+        name: actorName,
+        office: actorOffice,
+      },
+      remarks: rawRemarks,
+    }).catch((err) => console.warn('Task route-back email notice:', err));
+
+    res.json(updatedTask);
+  } catch (error) {
+    await connection.rollback();
+    console.error('Route back task error:', error);
+    res.status(500).json({ error: 'Failed to route task back to creator' });
   } finally {
     connection.release();
   }
@@ -867,13 +1068,13 @@ router.post('/:id/activity', authenticateToken, async (req: AuthenticatedRequest
   }
 });
 
-// PATCH /api/tasks/:id - Update operational details or add assigned personnel
+// PATCH /api/tasks/:id - Update operational details, reassign routed-back tasks, or add assigned personnel
 router.patch('/:id', authenticateToken, async (req: AuthenticatedRequest, res) => {
   const connection = await pool.getConnection();
   try {
     const { id } = req.params;
     const user = req.user;
-    const { scheduledDate, location, outcome, remarks, region, assignedTo, addedPersonnel } = req.body;
+    const { dtn, dueDate, dueEndDate, scheduledDate, location, outcome, remarks, region, assignedTo, addedPersonnel } = req.body;
 
     await connection.beginTransaction();
 
@@ -885,22 +1086,91 @@ router.patch('/:id', authenticateToken, async (req: AuthenticatedRequest, res) =
 
     const task = rows[0];
 
+    // Validate optional DTN update
+    let nextDtn = task.dtn;
+    if (dtn !== undefined) {
+      const cleanDtn = String(dtn || '').trim();
+      if (!cleanDtn || cleanDtn.toUpperCase() === 'N/A') {
+        nextDtn = 'N/A';
+      } else if (/^[0-9]{14}$/.test(cleanDtn)) {
+        if (cleanDtn !== task.dtn) {
+          const [dupDtn]: [any[], any] = await connection.query(
+            'SELECT id FROM tasks WHERE dtn = ? AND id <> ? LIMIT 1',
+            [cleanDtn, id]
+          );
+          if (dupDtn.length > 0) {
+            await connection.rollback();
+            return res.status(409).json({ error: `A task with DTN ${cleanDtn} already exists.` });
+          }
+        }
+        nextDtn = cleanDtn;
+      } else {
+        await connection.rollback();
+        return res.status(400).json({ error: 'DTN must be 14 numeric digits or N/A.' });
+      }
+    }
+
+    const nextDueDate = dueDate !== undefined && dueDate ? dueDate : task.due_date;
+    const nextDueEndDate =
+      dueEndDate !== undefined
+        ? dueEndDate && dueEndDate > formatDateColumn(nextDueDate)
+          ? dueEndDate
+          : null
+        : task.due_end_date || null;
+
+    // Resolve assigned_to_user_id whenever assignedTo is modified so ownership stays accurate after reassignment
+    const nextAssignedNames = assignedTo !== undefined ? String(assignedTo).trim() : task.assigned_to_names;
+    const assigneesChanged =
+      assignedTo !== undefined &&
+      String(assignedTo).trim().toLowerCase() !== String(task.assigned_to_names || '').trim().toLowerCase();
+
+    let nextAssignedUserId: string | null = task.assigned_to_user_id || null;
+    if (assigneesChanged) {
+      const firstAssigneeName = splitAssigneeNames(nextAssignedNames)[0] || '';
+      nextAssignedUserId = null;
+      if (firstAssigneeName) {
+        const [uRows]: [any[], any] = await connection.query(
+          `SELECT id FROM users
+           WHERE LOWER(CONCAT(first_name, ' ', last_name)) = ? OR LOWER(email) = ? OR id = ?
+           LIMIT 1`,
+          [firstAssigneeName.toLowerCase(), firstAssigneeName.toLowerCase(), firstAssigneeName]
+        );
+        if (uRows.length > 0) {
+          nextAssignedUserId = uRows[0].id;
+        }
+      }
+    }
+
+    const nextRegion = region !== undefined ? region : task.region;
+    const nextLocation = location !== undefined ? location : task.location;
+    const nextOutcome = outcome !== undefined ? outcome : task.outcome;
+    const nextRemarks = remarks !== undefined ? remarks : task.remarks;
+    const nextScheduledDate = scheduledDate !== undefined ? scheduledDate || null : task.scheduled_date;
+
     await connection.query(
       `UPDATE tasks
-       SET scheduled_date = ?,
+       SET dtn = ?,
+           due_date = ?,
+           due_end_date = ?,
+           scheduled_date = ?,
            location = ?,
            outcome = ?,
            remarks = ?,
            region = ?,
+           assigned_to_user_id = ?,
            assigned_to_names = ?
        WHERE id = ?`,
       [
-        scheduledDate !== undefined ? scheduledDate || null : task.scheduled_date,
-        location !== undefined ? location : task.location,
-        outcome !== undefined ? outcome : task.outcome,
-        remarks !== undefined ? remarks : task.remarks,
-        region !== undefined ? region : task.region,
-        assignedTo !== undefined ? assignedTo : task.assigned_to_names,
+        nextDtn,
+        nextDueDate,
+        nextDueEndDate,
+        nextScheduledDate,
+        nextLocation,
+        nextOutcome,
+        nextRemarks,
+        nextRegion,
+        nextAssignedUserId,
+        nextAssignedNames,
         id,
       ]
     );
@@ -916,12 +1186,16 @@ router.patch('/:id', authenticateToken, async (req: AuthenticatedRequest, res) =
     const activityAction =
       addedList.length > 0
         ? `Added assigned personnel to task: ${addedList.join(', ')}.`
+        : assigneesChanged
+        ? `Task reassigned to ${nextAssignedNames || 'Staff'} (${nextRegion}).`
         : 'Operational details updated.';
 
     const activityNotes =
       addedList.length > 0
-        ? `Updated Assigned Personnel list: ${assignedTo || task.assigned_to_names}`
-        : `Updated outcome to "${outcome || task.outcome}" & location to "${location || task.location}"`;
+        ? `Updated Assigned Personnel list: ${nextAssignedNames}`
+        : assigneesChanged
+        ? `Reassigned from "${task.assigned_to_names || 'Unassigned'}" to "${nextAssignedNames || 'Unassigned'}" (${nextRegion}).`
+        : `Updated outcome to "${nextOutcome}" & location to "${nextLocation}"`;
 
     await connection.query(
       `INSERT INTO task_activity_logs (task_id, action, actor_name, actor_office, actor_user_id, notes, new_status)
@@ -937,7 +1211,7 @@ router.patch('/:id', authenticateToken, async (req: AuthenticatedRequest, res) =
       ]
     );
 
-    if (addedList.length > 0 && user) {
+    if ((addedList.length > 0 || assigneesChanged) && user) {
       await connection.query(
         `INSERT INTO system_audit_logs (event_type, user_id, user_email, user_role, description, target_entity_id, target_entity_name)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -946,7 +1220,9 @@ router.patch('/:id', authenticateToken, async (req: AuthenticatedRequest, res) =
           validActorId,
           user.email,
           user.role,
-          `Added personnel (${addedList.join(', ')}) to task "${task.task_title}".`,
+          addedList.length > 0
+            ? `Added personnel (${addedList.join(', ')}) to task "${task.task_title}".`
+            : `Reassigned task "${task.task_title}" to ${nextAssignedNames} (${nextRegion}).`,
           id,
           task.task_title,
         ]
@@ -956,6 +1232,27 @@ router.patch('/:id', authenticateToken, async (req: AuthenticatedRequest, res) =
     await connection.commit();
 
     const updatedTask = await fetchTaskById(id);
+
+    // Notify newly reassigned staff when personnel changed via Edit / Reassign
+    if (assigneesChanged && addedList.length === 0 && nextAssignedNames) {
+      sendTaskAssignedNotification({
+        id,
+        dtn: nextDtn,
+        taskTitle: task.task_title,
+        category: task.category,
+        origin: task.origin,
+        assignedTo: nextAssignedNames,
+        assignedToUserId: nextAssignedUserId,
+        region: nextRegion,
+        dueDate: formatDueRangeForEmail(nextDueDate, nextDueEndDate),
+        scheduledDate: nextScheduledDate ? formatDateColumn(nextScheduledDate) : undefined,
+        location: nextLocation || 'In-Office / N/A',
+        description: task.description || '',
+        priority: task.priority || 'Normal',
+        createdBy: actorName,
+      }).catch((err) => console.warn('Task reassignment email notice:', err));
+    }
+
     res.json(updatedTask);
   } catch (error) {
     await connection.rollback();
@@ -1068,7 +1365,7 @@ router.post('/:id/remind', authenticateToken, async (req: AuthenticatedRequest, 
         taskTitle: task.task_title,
         category: task.category,
         region: task.region,
-        dueDate: task.due_date ? new Date(task.due_date).toISOString().split('T')[0] : '',
+        dueDate: formatDueRangeForEmail(task.due_date, task.due_end_date),
         status: task.status,
         priority: task.priority,
         assignedTo: task.assigned_to_names || 'Assigned Staff',

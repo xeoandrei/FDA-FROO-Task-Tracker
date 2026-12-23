@@ -322,7 +322,10 @@ function executeFallbackQuery(sql: string, params: any[] = []): [any[], any] {
     const user = fallbackStore.users.find((u) => u.id === userId);
     if (user) {
       user.password_hash = newHash;
-      user.last_activity = 'Changed account password';
+      if (normalizedSql.includes("active_session_id = 'FORCED_LOGOUT'")) {
+        user.active_session_id = 'FORCED_LOGOUT';
+      }
+      user.last_activity = params.length >= 3 ? params[1] : 'Changed account password';
     }
     return [{ affectedRows: user ? 1 : 0 }, []] as any;
   }
@@ -429,7 +432,8 @@ function executeFallbackQuery(sql: string, params: any[] = []): [any[], any] {
   // 14. TASKS: Check duplicate DTN
   if (normalizedSql.includes('FROM tasks WHERE dtn = ?')) {
     const dtn = params[0];
-    const found = fallbackStore.tasks.find((t) => t.dtn === dtn);
+    const excludeId = normalizedSql.includes('AND id <> ?') ? params[1] : null;
+    const found = fallbackStore.tasks.find((t) => t.dtn === dtn && (!excludeId || t.id !== excludeId));
     return [found ? [{ id: found.id }] : [], []];
   }
 
@@ -441,8 +445,10 @@ function executeFallbackQuery(sql: string, params: any[] = []): [any[], any] {
 
   // 15. TASKS: Insert new task
   if (normalizedSql.startsWith('INSERT INTO tasks')) {
-    let id, dtn, task_title, category, origin, origin_details, assigned_to_user_id, assigned_to_names, assigned_office_code, region, due_date, scheduled_date, location, description, priority, created_by_user_id;
-    if (normalizedSql.includes('assigned_to_names')) {
+    let id, dtn, task_title, category, origin, origin_details, assigned_to_user_id, assigned_to_names, assigned_office_code, region, due_date, due_end_date, scheduled_date, location, description, priority, created_by_user_id;
+    if (normalizedSql.includes('due_end_date')) {
+      [id, dtn, task_title, category, origin, origin_details, assigned_to_user_id, assigned_to_names, assigned_office_code, region, due_date, due_end_date, scheduled_date, location, description, priority, created_by_user_id] = params;
+    } else if (normalizedSql.includes('assigned_to_names')) {
       [id, dtn, task_title, category, origin, origin_details, assigned_to_user_id, assigned_to_names, assigned_office_code, region, due_date, scheduled_date, location, description, priority, created_by_user_id] = params;
     } else {
       [id, dtn, task_title, category, origin, origin_details, assigned_to_user_id, assigned_office_code, region, due_date, scheduled_date, location, description, , , priority, created_by_user_id] = params;
@@ -459,6 +465,7 @@ function executeFallbackQuery(sql: string, params: any[] = []): [any[], any] {
       assigned_office_code,
       region,
       due_date,
+      due_end_date: due_end_date || null,
       scheduled_date: scheduled_date || null,
       location: location || 'In-Office / N/A',
       description,
@@ -490,6 +497,21 @@ function executeFallbackQuery(sql: string, params: any[] = []): [any[], any] {
     return [{ affectedRows: task ? 1 : 0 }, []] as any;
   }
 
+  // 16b. TASKS: Route task back to creator
+  if (normalizedSql.includes("SET status = 'Open'") && normalizedSql.includes('received_at = NULL')) {
+    const [creatorId, creatorName, remarksText, taskId] = params;
+    const task = fallbackStore.tasks.find((t) => t.id === taskId);
+    if (task) {
+      task.status = 'Open';
+      task.assigned_to_user_id = creatorId || null;
+      task.assigned_to_names = creatorName || 'Task Creator';
+      task.received_at = null;
+      task.received_by_user_id = null;
+      task.remarks = remarksText || null;
+    }
+    return [{ affectedRows: task ? 1 : 0 }, []] as any;
+  }
+
   // 17. TASKS: Complete task
   if (normalizedSql.includes('completed_at = NOW()')) {
     const taskId = params[3];
@@ -504,23 +526,59 @@ function executeFallbackQuery(sql: string, params: any[] = []): [any[], any] {
     return [{ affectedRows: task ? 1 : 0 }, []] as any;
   }
 
-  // 17b. TASKS: Select by ID for update/delete, update operational details, or delete task
+  // 17b. TASKS: Select by ID for update/delete, update status/details, or delete task
   if (normalizedSql.startsWith('SELECT * FROM tasks WHERE id = ?')) {
     const taskId = params[0];
     const found = fallbackStore.tasks.find((t) => t.id === taskId);
     return [found ? [found] : [], []];
   }
-  if (normalizedSql.startsWith('UPDATE tasks SET scheduled_date = ?')) {
+  if (normalizedSql === 'UPDATE tasks SET status = ? WHERE id = ?') {
+    const [nextStatus, taskId] = params;
+    const task = fallbackStore.tasks.find((t) => t.id === taskId);
+    if (task) {
+      task.status = nextStatus;
+    }
+    return [{ affectedRows: task ? 1 : 0 }, []] as any;
+  }
+  if (
+    normalizedSql.startsWith('UPDATE tasks SET dtn = ?') ||
+    normalizedSql.startsWith('UPDATE tasks SET due_date = ?') ||
+    normalizedSql.startsWith('UPDATE tasks SET scheduled_date = ?')
+  ) {
     const taskId = params[params.length - 1];
     const task = fallbackStore.tasks.find((t) => t.id === taskId);
     if (task) {
-      task.scheduled_date = params[0];
-      task.location = params[1];
-      task.outcome = params[2];
-      task.remarks = params[3];
-      task.region = params[4];
-      if (params.length >= 7) {
-        task.assigned_to_names = params[5];
+      if (normalizedSql.startsWith('UPDATE tasks SET dtn = ?')) {
+        task.dtn = params[0];
+        task.due_date = params[1];
+        task.due_end_date = params[2];
+        task.scheduled_date = params[3];
+        task.location = params[4];
+        task.outcome = params[5];
+        task.remarks = params[6];
+        task.region = params[7];
+        task.assigned_to_user_id = params[8];
+        task.assigned_to_names = params[9];
+      } else if (normalizedSql.startsWith('UPDATE tasks SET due_date = ?')) {
+        task.due_date = params[0];
+        task.due_end_date = params[1];
+        task.scheduled_date = params[2];
+        task.location = params[3];
+        task.outcome = params[4];
+        task.remarks = params[5];
+        task.region = params[6];
+        if (params.length >= 9) {
+          task.assigned_to_names = params[7];
+        }
+      } else {
+        task.scheduled_date = params[0];
+        task.location = params[1];
+        task.outcome = params[2];
+        task.remarks = params[3];
+        task.region = params[4];
+        if (params.length >= 7) {
+          task.assigned_to_names = params[5];
+        }
       }
     }
     return [{ affectedRows: task ? 1 : 0 }, []] as any;

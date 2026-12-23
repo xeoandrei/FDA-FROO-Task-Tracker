@@ -589,6 +589,7 @@ export default function App() {
         assignedTo: newTask.assignedTo,
         region: newTask.region,
         dueDate: newTask.dueDate,
+        dueEndDate: newTask.dueEndDate,
         scheduledDate: newTask.scheduledDate,
         location: newTask.location,
         description: newTask.description,

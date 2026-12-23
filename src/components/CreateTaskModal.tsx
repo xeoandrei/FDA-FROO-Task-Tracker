@@ -3,7 +3,7 @@ import { X, AlertCircle, Hash, Check, Users, Building2, Search } from 'lucide-re
 import { Task, TaskPriority, FrooUserPersona } from '../types/task';
 import { UserAccount } from '../types/auth';
 import { CATEGORIES, ORIGINS, PRIORITIES, FROO_OFFICES } from '../data/offices';
-import { formatDateTime } from '../utils/storage';
+import { formatDateTime, formatDateRange, getDateSpanDays } from '../utils/storage';
 import { getStoredUsers } from '../utils/authStorage';
 import { useSystemConfig } from '../utils/systemConfigStorage';
 import { doesRegionMatch } from '../utils/taskAuthorization';
@@ -72,7 +72,9 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
   const [assigneeSearchQuery, setAssigneeSearchQuery] = useState('');
   const [selectedRegions, setSelectedRegions] = useState<string[]>([]);
   const [priority, setPriority] = useState<TaskPriority>('Normal');
+  const [dueDateMode, setDueDateMode] = useState<'single' | 'range'>('single');
   const [dueDate, setDueDate] = useState('');
+  const [dueEndDate, setDueEndDate] = useState('');
   const [scheduledDate, setScheduledDate] = useState('');
   const [location, setLocation] = useState('');
   const [description, setDescription] = useState('');
@@ -157,8 +159,18 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
       return;
     }
     if (!dueDate) {
-      setError('Please select a due date');
+      setError(dueDateMode === 'range' ? 'Please select a start date' : 'Please select a due date');
       return;
+    }
+    if (dueDateMode === 'range') {
+      if (!dueEndDate) {
+        setError('Please select an end date for multi-day duration');
+        return;
+      }
+      if (dueEndDate < dueDate) {
+        setError('End date cannot be earlier than start date');
+        return;
+      }
     }
 
     // Derive primary assignee details and office/region
@@ -189,6 +201,7 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
       assignedUserEmail: assignedUserEmail || undefined,
       region: combinedRegion,
       dueDate,
+      dueEndDate: dueDateMode === 'range' && dueEndDate && dueEndDate > dueDate ? dueEndDate : undefined,
       scheduledDate: scheduledDate || undefined,
       location: location.trim() || 'In-Office / N/A',
       description: description.trim() || 'No additional instructions provided.',
@@ -221,7 +234,9 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
     setAssigneeSearchQuery('');
     setSelectedRegions([]);
     setPriority('Normal');
+    setDueDateMode('single');
     setDueDate('');
+    setDueEndDate('');
     setScheduledDate('');
     setDescription('');
     setLocation('');
@@ -551,29 +566,67 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
             </div>
           </div>
 
-          {/* Priority & Due Date */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-slate-700 font-semibold mb-1">
-                Priority
+          {/* Priority */}
+          <div>
+            <label className="block text-slate-700 font-semibold mb-1">
+              Priority
+            </label>
+            <select
+              value={priority}
+              onChange={(e) => setPriority(e.target.value as TaskPriority)}
+              className="w-full text-xs border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-[#056839]"
+            >
+              {PRIORITIES.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Due Date / Duration (Single Date or Multi-Day) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label className="text-slate-700 font-semibold">
+                {dueDateMode === 'range' ? 'Task Duration (Start – End Date)' : 'Due Date'}{' '}
+                <span className="text-rose-500">*</span>
               </label>
-              <select
-                value={priority}
-                onChange={(e) => setPriority(e.target.value as TaskPriority)}
-                className="w-full text-xs border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-[#056839]"
-              >
-                {PRIORITIES.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
+
+              <div className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDueDateMode('single');
+                    setDueEndDate('');
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                    dueDateMode === 'single'
+                      ? 'bg-white text-[#056839] shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Single Date
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDueDateMode('range');
+                    if (dueDate && !dueEndDate) {
+                      setDueEndDate(dueDate);
+                    }
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                    dueDateMode === 'range'
+                      ? 'bg-white text-[#056839] shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Multi-Day
+                </button>
+              </div>
             </div>
 
-            <div>
-              <label className="block text-slate-700 font-semibold mb-1">
-                Due Date <span className="text-rose-500">*</span>
-              </label>
+            {dueDateMode === 'single' ? (
               <input
                 type="date"
                 required
@@ -581,7 +634,50 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
                 onChange={(e) => setDueDate(e.target.value)}
                 className="w-full text-xs border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-[#056839]"
               />
-            </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] text-slate-500 font-medium mb-1">
+                      Start Date <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={dueDate}
+                      onChange={(e) => {
+                        const nextStart = e.target.value;
+                        setDueDate(nextStart);
+                        if (dueEndDate && nextStart && dueEndDate < nextStart) {
+                          setDueEndDate(nextStart);
+                        }
+                      }}
+                      className="w-full text-xs border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-[#056839]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-slate-500 font-medium mb-1">
+                      End Date <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      min={dueDate || undefined}
+                      value={dueEndDate}
+                      onChange={(e) => setDueEndDate(e.target.value)}
+                      className="w-full text-xs border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-[#056839]"
+                    />
+                  </div>
+                </div>
+                {dueDate && dueEndDate && dueEndDate >= dueDate && (
+                  <p className="text-[11px] text-[#056839] font-medium tabular-nums">
+                    Duration: {getDateSpanDays(dueDate, dueEndDate)}{' '}
+                    {getDateSpanDays(dueDate, dueEndDate) === 1 ? 'day' : 'days'} ·{' '}
+                    {formatDateRange(dueDate, dueEndDate)}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Description */}

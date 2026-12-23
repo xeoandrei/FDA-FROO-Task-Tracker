@@ -106,6 +106,7 @@ export const SystemLogsModal: React.FC<SystemLogsModalProps> = ({
       case 'TASK_ASSIGNED':
         return 'bg-sky-50 text-sky-700 border-sky-200';
       case 'TASK_RECEIVED':
+      case 'TASK_ROUTED_BACK':
         return 'bg-amber-50 text-amber-700 border-amber-200';
       case 'TASK_COMPLETED':
         return 'bg-emerald-50 text-emerald-700 border-emerald-200';
@@ -238,6 +239,7 @@ export const SystemLogsModal: React.FC<SystemLogsModalProps> = ({
               <option value="TASK_CREATED">Task Created</option>
               <option value="TASK_ASSIGNED">Task Assigned</option>
               <option value="TASK_RECEIVED">Task Received / Accepted</option>
+              <option value="TASK_ROUTED_BACK">Task Routed Back to Creator</option>
               <option value="TASK_COMPLETED">Task Completed</option>
               <option value="DISPATCH_CREATED">Dispatch Created</option>
               <option value="DISPATCH_APPROVED">Dispatch Approved</option>
